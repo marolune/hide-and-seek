@@ -847,7 +847,7 @@
       const f = map.queryRenderedFeatures(box, { layers: ["stn", "stn-x"] }); if (f.length && map.getZoom() > 10.5) { f.sort((a, b) => { const d = q => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); }; return d(a) - d(b); }); card = f[0].properties.key; dock(); } else if (card) { card = null; dock(); }
     });
     map.on("error", e => console.warn(e && e.error && e.error.message));
-    new ResizeObserver(() => seat()).observe($("#dock")); map.on("resize", () => seat(true));
+    new ResizeObserver(() => seat()).observe($("#dock")); let mine = false; addEventListener("pointerdown", () => { mine = true; }, { once: true, capture: true }); map.on("resize", () => { seat(true); if (!mine && ready && !C && !view) setTimeout(() => { if (!mine && !C && !view) home(); }, 60); });
     /* the slow first steps, one at a time, whenever nobody is touching anything */
     const W = G.W, jobs = [...S.adm.map(k => () => W.divs(k)), () => W.land(), inner, ...W.warm()], idle = f => window.requestIdleCallback ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 300);
     const next = () => { if (finger || C || map.isMoving()) { setTimeout(next, 1200); return; } const f = jobs.shift(); if (!f) return; try { f(); } catch (e) { console.error(e); } idle(next); }; setTimeout(next, 1200);

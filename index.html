@@ -49,7 +49,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 #cross::after{content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#0e333d;box-shadow:0 0 0 2px #fff}
 </style>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Hide + Seek"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hide + Seek"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
@@ -140,13 +140,25 @@ button.ty{display:flex;align-items:center;gap:6px;min-height:44px;margin:-5px -4
 <style>
 /* the whole screen, edge to edge: controls keep clear of the notch and the home bar */
 :root{--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px)}
-@media (display-mode:standalone){html,body{height:100vh}}
+/* Safari paints the strips behind its own bars in the page color, and iOS 26 does the same around an app: so the page wears the panel's color */
+html,body{background:var(--panel)}#map{background:#b5d9ea}
+/* icons added while the status bar was see-through: iOS makes the page one status bar too short until the page itself is taller, and blurs the top unless something solid is there */
+html[data-app]{min-height:min(100lvh,calc(100dvh + var(--st)))}html[data-short]{--sb:0px}
+#edge{position:fixed;z-index:20;left:0;right:0;top:0;height:var(--st);background-color:var(--panel);pointer-events:none}
 body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}input,textarea{-webkit-user-select:text;user-select:text}
-body::after{content:"";position:absolute;z-index:2;left:0;right:0;top:0;height:calc(var(--st)*1.25);background:linear-gradient(#0e333dcc,#0e333d00);pointer-events:none}
 #top{top:calc(10px + var(--st))}.maplibregl-ctrl-top-left{top:calc(62px + var(--st))}#toast{top:calc(70px + var(--st))}
 #dock{padding-bottom:max(16px,calc(var(--sb) + 4px))}#sheet{top:max(7%,calc(var(--st) + 8px))}#toast.hat{top:calc(max(7%,var(--st) + 8px) + 5px)}#sheet-b{padding-bottom:calc(28px + var(--sb))}#toast.low{bottom:calc(18px + var(--sb))}
 @media (min-width:760px),(min-width:600px) and (max-height:500px){#dock,#sheet{left:calc(12px + var(--sl))}#dock{padding-bottom:16px;bottom:max(12px,var(--sb))}#sheet{top:calc(12px + var(--st));bottom:max(12px,var(--sb));transform:translateX(-500px)}#sheet.up{transform:none}#top{left:calc(416px + var(--sl));right:calc(12px + env(safe-area-inset-right,0px))}.maplibregl-ctrl-top-left{left:calc(408px + var(--sl))}#veil{left:calc(416px + var(--sl))}#sheet-b{padding-bottom:28px}}
 </style>
+<div id="edge" aria-hidden="true"></div>
+<script>
+/* opened from its icon? and did iOS leave a strip below the page? */
+{
+  const R = document.documentElement, edge = document.getElementById("edge"); if (navigator.standalone === true || matchMedia("(display-mode:standalone)").matches) R.dataset.app = "";
+  const fit = () => R.toggleAttribute("data-short", "app" in R.dataset && edge.offsetHeight > 0 && innerHeight > innerWidth && screen.height - innerHeight > 20);
+  fit(); for (const e of ["resize", "pageshow", "orientationchange"]) addEventListener(e, () => { fit(); setTimeout(fit, 300); });
+}
+</script>
 <div id="veil" hidden></div>
 <section id="sheet" role="dialog" aria-labelledby="sheet-t" hidden><header><h2 id="sheet-t" tabindex="-1"></h2><button class="ic" data-do="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div id="sheet-b"></div></section>
 
@@ -164,6 +176,6 @@ body::after{content:"";position:absolute;z-index:2;left:0;right:0;top:0;height:c
   })();
 }
 </script>
-<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{})</script>
+<script>if("serviceWorker" in navigator){const w=navigator.serviceWorker,had=!!w.controller;w.register("sw.js").then(r=>document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update().catch(()=>{})})).catch(()=>{});let once=false;w.addEventListener("controllerchange",()=>{if(had&&!once&&performance.now()<15000&&!document.body.classList.contains("placing")&&document.getElementById("sheet").hidden){once=true;location.reload()}})}</script>
 </body>
 </html>
