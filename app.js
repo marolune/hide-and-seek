@@ -831,7 +831,7 @@
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "© OpenStreetMap contributors, NYC Open Data, MTA" }), "top-left");
     window.hsmap = map;
     map.on("load", () => {
-      ready = true; draw(); if (!C) home(); document.body.classList.add("ready"); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
+      ready = true; draw(); if (!C) home(); document.body.classList.add("ready"); if ("app" in document.documentElement.dataset && innerHeight > innerWidth && $("#edge").offsetHeight > 20) setTimeout(() => toast("Blurry at the top? Delete this icon and add it again from Safari."), 900); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
       const at = document.querySelector(".maplibregl-ctrl-attrib"); if (at) at.classList.remove("maplibregl-compact-show"), at.removeAttribute("open");
       NYC.loadStreets().then(() => { map.getSource("streets").setData(NYC.streetPicture()); G.streets = 1; if (H.on || S.qs.some(q => q.k === "street")) refresh(); if (C && C.q.k === "street") { follow(); settle(0); } }).catch(() => toast("Street names didn’t load. Everything else works."));
     });

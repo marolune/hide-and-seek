@@ -144,7 +144,11 @@ button.ty{display:flex;align-items:center;gap:6px;min-height:44px;margin:-5px -4
 html,body{background:var(--panel)}#map{background:#b5d9ea}
 /* icons added while the status bar was see-through: iOS makes the page one status bar too short until the page itself is taller, and blurs the top unless something solid is there */
 html[data-app]{min-height:min(100lvh,calc(100dvh + var(--st)))}html[data-short]{--sb:0px}
-#edge{position:fixed;z-index:20;left:0;right:0;top:0;height:var(--st);background-color:var(--panel);pointer-events:none}
+/* iOS blurs the top of an installed app unless a fixed, full-width box with a solid color, over 10px tall, touches the top edge; then it paints the status bar in that color.
+   The part below the status bar only has to be there: its color is clipped to text it doesn't have, so nothing shows. It must stay the first thing hit at the top, so no pointer-events:none. */
+#edge{position:fixed;z-index:20;left:0;right:0;top:0;height:var(--st);background-color:var(--panel);-webkit-background-clip:text;background-clip:text}
+#edge::before{content:"";position:absolute;left:0;right:0;top:0;height:var(--st);background:var(--panel)}
+html[data-app] #edge{height:calc(var(--st) + 12px)}
 body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}input,textarea{-webkit-user-select:text;user-select:text}
 #top{top:calc(10px + var(--st))}.maplibregl-ctrl-top-left{top:calc(62px + var(--st))}#toast{top:calc(70px + var(--st))}
 #dock{padding-bottom:max(16px,calc(var(--sb) + 4px))}#sheet{top:max(7%,calc(var(--st) + 8px))}#toast.hat{top:calc(max(7%,var(--st) + 8px) + 5px)}#sheet-b{padding-bottom:calc(28px + var(--sb))}#toast.low{bottom:calc(18px + var(--sb))}
@@ -155,7 +159,7 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;oversc
 /* opened from its icon? and did iOS leave a strip below the page? */
 {
   const R = document.documentElement, edge = document.getElementById("edge"); if (navigator.standalone === true || matchMedia("(display-mode:standalone)").matches) R.dataset.app = "";
-  const fit = () => R.toggleAttribute("data-short", "app" in R.dataset && edge.offsetHeight > 0 && innerHeight > innerWidth && screen.height - innerHeight > 20);
+  const fit = () => R.toggleAttribute("data-short", "app" in R.dataset && edge.offsetHeight > 20 && innerHeight > innerWidth && screen.height - innerHeight > 20);
   fit(); for (const e of ["resize", "pageshow", "orientationchange"]) addEventListener(e, () => { fit(); setTimeout(fit, 300); });
 }
 </script>
