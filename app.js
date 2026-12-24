@@ -118,7 +118,7 @@
     return {
       version: 8, sources: {
         around: src(p.around), land: src(p.land), green: src(p.green), cem: src(p.cem), air: src(p.air), lake: src(p.lake), sub: src(p.sub), rail: src(p.rail), hoods: src(none), boro: src(none),
-        streets: src(none, { tolerance: .2 }), out: src(none), dim: src(none), lit: src(none), rim: src(none), stn: src(none), pz: src(none), pg: src(none), pa: src(none), pp: src(none), ph: src(none), pins: src(none), trail: src(none), hz: src(none)
+        streets: src(none, { tolerance: .2 }), out: src(none), dim: src(none), lit: src(none), rim: src(none), stn: src(none), pz: src(none), pg: src(none), pa: src(none), pp: src(none), ph: src(none), pins: src(none), trail: src(none), hz: src(none), gp: src(none)
       },
       layers: [
         { id: "bg", type: "background", paint: { "background-color": WATER } },
@@ -151,6 +151,8 @@
         { id: "pp-n", type: "symbol", source: "pp", minzoom: 13.5, layout: { "text-field": ["get", "n"], "text-font": FB, "text-size": 13, "text-variable-anchor": ["top", "bottom", "left", "right"], "text-radial-offset": .9, "text-max-width": 9 }, paint: { "text-color": ["get", "c"], "text-halo-color": "#ffffff", "text-halo-width": 2.2, "text-opacity": ["case", ["boolean", ["feature-state", "hit"], false], 0, 1] } },
         { id: "ph", type: "circle", source: "ph", filter: ["!", ["has", "a"]], paint: { "circle-radius": Z(9, 7, 13, 8, 16, 9), "circle-color": ["get", "c"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } },
         { id: "ph-n", type: "symbol", source: "ph", layout: { "text-field": ["get", "n"], "text-font": FB, "text-size": 14, "text-variable-anchor": ["top", "bottom", "left", "right"], "text-radial-offset": 1, "text-max-width": 9 }, paint: { "text-color": ["get", "c"], "text-halo-color": "#ffffff", "text-halo-width": 2.4 } },
+        { id: "gp-a", type: "fill", source: "gp", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": ["get", "c"], "fill-opacity": .13 } },
+        { id: "gp", type: "circle", source: "gp", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": ["get", "c"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.6 } },
         { id: "pins", type: "circle", source: "pins", paint: { "circle-radius": 11, "circle-color": ["get", "c"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.4, "circle-opacity": ["get", "o"] } },
         { id: "pins-n", type: "symbol", source: "pins", layout: { "text-field": ["get", "n"], "text-font": FB, "text-size": 14, "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": "#ffffff", "text-opacity": ["get", "o"] } }
       ]
@@ -186,7 +188,7 @@
       : { left: 12, right: 12, top: t, bottom: r.height - d.top + 10, x: r.width / 2, y: (t + d.top - 10) / 2, w: r.width, h: r.height };
   }
   function fit(z, max = 15, pad = 0) {
-    if (!ready || !z.length) return; const b = Geo.bounds(z), p = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(q => Geo.inv(q[0], q[1])), h = hole();
+    if (!ready || !z.length) return; if (ME) { ME.cam = false; meLook(); } const b = Geo.bounds(z), p = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(q => Geo.inv(q[0], q[1])), h = hole();
     map.fitBounds([[Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1]))], [Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))]], { padding: { left: h.left + 10 + pad, right: h.right + 10 + pad, top: h.top + 6 + pad, bottom: h.bottom + 8 + pad / 2 }, maxZoom: max, duration: calm ? 0 : 700 });
   }
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -227,12 +229,60 @@
     go(p[0], p[1], Math.max(map.getMinZoom(), Math.min(C.q.k === "circle" ? 17 : 15, Math.log2(40075016.7 * Math.cos(p[1] * Math.PI / 180) * px / 512 / (C.q.r * MI)))));
   }
 
+  /* ---------- where the seekers are, live ----------
+     Only on a site that may ask for it (hsGPS), and only for seekers. A blue dot moves with the phone the whole time the map is open. While a question is open its pin starts on
+     the dot and moves with it, until somebody moves the pin by hand. No signal, or not allowed: the pin stays where it always started, to be dragged.
+     The location itself is never stored or sent, only the pin that gets logged. */
+  const ME = window.hsGPS && navigator.geolocation ? { auto: true, known: false, watch: null, at: null, off: false, told: true, cam: false, old: false } : null, GPS = "hide-seek-map.gps";
+  const keepMe = v => { try { localStorage.setItem(GPS, v); } catch { } };
+  if (ME) {
+    try { const v = localStorage.getItem(GPS); ME.auto = v !== "0"; ME.known = v === "1"; } catch { }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && ME.watch !== null) { deaf(); listen(); } });      // phones let go of it in a pocket
+  }
+  const meBtn = () => ME && !H.on ? `<button class="ic me" id="c-me" data-do="me" aria-label="Put the pin at my location">${icon("gps")}</button>` : "";
+  function meLook() {
+    if (!ME) return; const look = (e, on) => { if (e) { e.setAttribute("aria-pressed", on && !!ME.at); e.classList.toggle("busy", on && !ME.at); } }; look($("#c-me"), !!(C && C.me)); look($("#loc"), ME.cam);
+    const a = !H.on && ME.watch !== null && ME.at, o = { c: ME.old ? "#7b8c90" : "#1a73e8" };
+    set("gp", !a ? none : FC([...(a.acc > 15 ? [F(Geo.toGeo(Geo.circle(...Geo.fwd(a.lon, a.lat), Math.min(a.acc, 5000), 90)), o)] : []), F({ type: "Point", coordinates: [a.lon, a.lat] }, o)]));
+  }
+  const ASK = { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 };
+  function listen() { if (ME.watch === null) ME.watch = navigator.geolocation.watchPosition(found, lost, ASK); }
+  function deaf() { if (ME.watch !== null) navigator.geolocation.clearWatch(ME.watch); ME.watch = null; }
+  /* once the phone has said yes, the dot is there from the moment the map opens */
+  function meStart() { if (!ME) return; if (!H.on && ME.auto && ME.known && !ME.off) listen(); else if (!(C && C.me) && !ME.cam) deaf(); meLook(); }
+  const fresh1 = () => ME.at && Date.now() - ME.at.t < 30000;
+  function seekMe() { ME.told = false; listen(); if (!fresh1()) navigator.geolocation.getCurrentPosition(found, lost, ASK); }
+  function followMe(near) { if (!ME || !C || H.on) return; C.me = true; C.shown = !!near; seekMe(); if (fresh1()) toMe(); meLook(); }
+  function byHand() { if (ME) ME.cam = false; if (C) C.me = C.due = false; meLook(); }
+  function found(p) {
+    if (H.on) return; const age = Date.now() - p.timestamp; if (age > 120000 && age < 864e5) return;       // a leftover from before the tunnel
+    ME.at = { lon: +p.coords.longitude.toFixed(6), lat: +p.coords.latitude.toFixed(6), acc: p.coords.accuracy, t: Date.now() }; ME.off = ME.old = false; if (!ME.known) { ME.known = true; if (ME.auto) keepMe("1"); }
+    if (C ? C.me : ME.cam) toMe(); meLook();
+  }
+  function lost(e) {
+    if (e.code === 1) { ME.off = true; ME.at = null; deaf(); byHand(); } else ME.old = !fresh1();
+    if (!ME.told && !fresh1()) { ME.told = true; toast((e.code === 1 ? "Location is off for this map." : "Can’t find you right now.") + (C ? " Drag the map to put the pin where you are." : "")); }
+    meLook();
+  }
+  /* the pin, or the map at rest, goes to the dot */
+  function toMe() {
+    const a = ME.at, [[w, s], [e, n]] = NYC.limit, p = [a.lon, a.lat]; if (C && !spot) return;
+    if (a.lon < w || a.lon > e || a.lat < s || a.lat > n) { byHand(); toast(C ? "You’re outside the map. Drag it to put the pin by hand." : "You’re outside the map."); return; }
+    if (!resting()) { if (C) C.due = true; return; } if (C) C.due = false;
+    if (C ? !C.shown : ME.cam === "new") {
+      if (C) C.shown = true; else ME.cam = true;
+      if (C && C.q.c === "radar") zoomRing(p); else go(p[0], p[1], Math.max(map.getZoom(), 14)); if (a.acc > 300) toast(`Your location is only good to about ${Rules.dist(a.acc)}.` + (C ? " Check the pin." : ""));
+    } else { const o = C ? C.at : (h => { const c = map.unproject([h.x, h.y]); return [c.lng, c.lat]; })(hole()); if (Hide.far(o, p) > 3) { quiet = true; go(p[0], p[1]); } }
+    if (C && C.q.c === "draw") byHand();       // drawing takes the spot once, then the finger leads
+  }
+  let quiet = false;
+
   /* ---------- putting a question on the map ---------- */
   let C = null, timer = 0;
   function compose(c, k, r, edit) {
     closeSheet(); toast(""); const it = Rules.item(c, k, r), now = Date.now();
     const q = edit ? clone(edit) : { id: now.toString(36) + Math.random().toString(36).slice(2, 6), c, k, r: r || undefined, t: now };
-    C = { q, it, edit: edit && edit.id, step: c === "thermo" ? (edit ? 2 : 1) : 0, nopin: k === "line" };
+    if (ME) ME.cam = false; C = { q, it, edit: edit && edit.id, step: c === "thermo" ? (edit ? 2 : 1) : 0, nopin: k === "line" };
     if (c === "radar" && !q.r) { q.r = 2; C.free = true; }
     if (k === "line" && !q.line) q.line = null;
     document.body.classList.add("placing"); if (C.edit) draw(); panel(); if (ready) place();
@@ -246,10 +296,10 @@
       const l = live().filter(q => q.p).pop(), h = hole(), m = map.unproject([h.x, h.y]), [x, y] = Geo.fwd(m.lng, m.lat);
       at = l ? l.p2 || l.p : Geo.inside(G.area, x, y) ? [m.lng, m.lat] : (n => n < 0 ? null : [G.W.stations[n].lon, G.W.stations[n].lat])(Geo.nearest(G.W.stations, x, y).i);
     }
-    dots(); dropPin(at && [+at[0], +at[1]]); if (q.c === "radar") zoomRing(); settle(0);
+    dots(); dropPin(at && [+at[0], +at[1]]); if (q.c === "radar") zoomRing(); settle(0); if (ME && ME.auto && !ME.off && !C.edit) followMe();
   }
   function endCompose() {
-    C = null; run++; clearTimeout(timer); clearTimeout(tellT); document.body.classList.remove("placing", "stale"); liftPin();
+    C = null; run++; clearTimeout(timer); clearTimeout(tellT); document.body.classList.remove("placing", "stale"); liftPin(); meStart();
     for (const s of ["pz", "pg", "pa", "pp", "ph"]) set(s, none); for (const e of document.querySelectorAll("#ov path")) e.setAttribute("d", "");
   }
 
@@ -257,7 +307,7 @@
     if (C.pin) { pinPanel($("#dock")); if (ready && spot) { seat(); follow(); } return; }
     const { q, it } = C, cat = q.c === "draw" ? { n: C.bound ? "Play area" : "Mark by hand" } : Rules.cat(q.c), dk = $("#dock"); let h = "";
     const head = (t, sub) => `<header class="ch" style="--c:${COL[q.c]}"><div><b>${esc(t)}</b><p>${esc(sub)}</p></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header>`;
-    const find = C.nopin ? "" : `<div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button></div>`;
+    const find = C.nopin ? "" : `<div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`;
     const two = (y, n) => `<div class="ans"><button data-do="answer" data-v="yes" style="--c:${COL[q.c]}"><b>${y}</b><small id="c-y">&nbsp;</small></button><button data-do="answer" data-v="no"><b>${n}</b><small id="c-n">&nbsp;</small></button></div>`;
     const info = t => `<p id="c-info" class="info">${t || "&nbsp;"}</p>`;
     if (q.c === "draw") {
@@ -285,7 +335,7 @@
       }
     }
     dk.innerHTML = h; dk.className = "compose"; C.said = null;
-    if (ready && (spot || C.nopin)) { dots(); seat(); follow(); }
+    meLook(); if (ready && (spot || C.nopin)) { dots(); seat(); follow(); }
   }
   /* Transit line: first which one, then what each answer does. The key uses the colors on the map. */
   const picker = on => `<div class="bul">${G.W.lines.map(l => bullet(l, true, l === on)).join("")}</div>`;
@@ -524,7 +574,7 @@
     find: () => ["Move the pin to", `<label class="fld">${icon("find")}<input id="c-find" type="search" autocomplete="off" autocorrect="off" enterkeyhint="search" placeholder="Station, place or corner" aria-label="Find a station, place or street corner"></label><div id="c-hits" class="hits in"></div><p class="note">Corners work too, like “Broadway & W 72 St”, and so do coordinates copied from your map app.</p>`],
     layers() {
       const t = (k, n, s) => `<li><label class="sw"><span><b>${n}</b><small>${s}</small></span><input type="checkbox" role="switch" data-ch="layer" data-v="${k}"${V[k] ? " checked" : ""}></label></li>`;
-      return ["What the map shows", `<ul class="sws">${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
+      return ["What the map shows", `<ul class="sws">${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
     }
   };
   function areaBits() {
@@ -708,7 +758,7 @@
     jump: v => $("#q-" + v).scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" }),
     radius: v => { if (v === "x") C.free = true; else { C.free = false; C.q.r = +v; } panel(); if (v !== "x") zoomRing(); settle(); if (v === "x") $("#c-r").focus(); },
     travel: v => { C.q.r = +v; panel(); settle(0); }, coast: v => { if (view) { view.q.shore = v ? 1 : undefined; H.shore = view.q.shore; saveH(); dock(); showView(); return; } C.q.shore = v ? 1 : undefined; panel(); settle(0); }, line: v => { if (view) { view.q.line = v; dock(); return; } C.q.line = v; panel(); frame(); settle(0); }, reline: () => { if (view) { view.q.line = undefined; dock(); return; } C.q.line = null; set("pz", none); panel(); },
-    start: () => { land(); C.q.p = C.at; C.step = 2; panel(); settle(0); }, restart: () => { C.step = 1; const p = C.q.p; delete C.q.p2; panel(); go(p[0], p[1]); set("pz", none); },
+    start: () => { land(); C.q.p = C.at; C.step = 2; panel(); settle(0); if (ME && (C.me || ME.auto && !ME.off)) followMe(true); }, restart: () => { byHand(); C.step = 1; const p = C.q.p; delete C.q.p2; panel(); go(p[0], p[1]); set("pz", none); },
     corner: () => { land(); C.ring.push(C.at); panel(); }, uncorner: () => { const p = C.ring.pop(); panel(); if (p) go(p[0], p[1]); },
     byhand: () => startDraw(false), bounds: () => startDraw(true),
     shape: v => { shape = C.q.k = v; if (v === "circle") C.q.r = C.q.r || .25; else delete C.q.p; set("pz", none); panel(); if (v === "circle") zoomRing(); settle(0); },
@@ -726,7 +776,7 @@
     area: v => { act(s => { s.area = [v]; s.ring = null; }, true); closeSheet(); fit(G.lit); }, addarea: v => { act(s => { s.area.push(v); s.ring = null; }, true); $("#area-q").value = ""; areaBits(); fit(G.lit); }, unarea: v => { act(s => { s.area = s.area.filter(a => a !== v); }, true); areaBits(); fit(G.lit); }, unring: () => { act(s => { s.ring = null; }, true); areaBits(); fit(G.lit); },
     size: v => { act(s => { s.size = v; }, true); areaBits(); }, sys: v => { act(s => { s.sys = s.sys.includes(v) ? s.sys.filter(x => x !== v) : [...s.sys, v]; if (!s.sys.length) s.sys = [v]; }, true); areaBits(); }, park: v => { act(s => { s.parkMin = +v; }, true); areaBits(); },
     addplace: k => { const e = $("#pl-new"), n = e.value.trim(), p = C && C.q.p; if (!n || !p) { e.focus(); return; } act(s => { const o = s.places[k] = s.places[k] || {}; (o.add = o.add || []).push([n, p[1], p[0]]); }, true); e.value = ""; e.blur(); openSheet("places:" + k, true); toast(n + " added at the pin", true); },
-    fit: () => { closeSheet(); fit(G.lit); }, finder: () => { openSheet("find"); $("#c-find").focus({ preventScroll: true }); }, hit: v => { const [lon, lat] = v.split(",").map(Number); if (document.activeElement) document.activeElement.blur(); closeSheet(); const o = otherEnd(); if (C.q.c === "radar") zoomRing([lon, lat]); else go(lon, lat, o ? bothIn([lon, lat], o) : Math.max(map.getZoom(), 14)); },
+    me: () => { ME.off = false; followMe(); }, here: () => { ME.off = false; ME.cam = "new"; seekMe(); if (fresh1()) toMe(); meLook(); }, fit: () => { closeSheet(); fit(G.lit); }, finder: () => { openSheet("find"); $("#c-find").focus({ preventScroll: true }); }, hit: v => { const [lon, lat] = v.split(",").map(Number); byHand(); if (document.activeElement) document.activeElement.blur(); closeSheet(); const o = otherEnd(); if (C.q.c === "radar") zoomRing([lon, lat]); else go(lon, lat, o ? bothIn([lon, lat], o) : Math.max(map.getZoom(), 14)); },
     copy: async () => { const t = pack(); try { await navigator.clipboard.writeText(t); toast("Code copied. Paste it on the other phone."); } catch { $("#paste-q").hidden = false; const e = $("#code"); e.value = t; e.select(); toast("Select the code and copy it"); } },
     paste: () => { $("#paste-q").hidden = false; $("#code").focus(); }, load: () => { const o = unpackGame($("#code").value); if (!o) { toast("That isn’t a game code from this map"); return; } act(s => { Object.assign(s, o, { round: Date.now() }); }, true); $("#code").blur(); closeSheet(); fit(G.lit); toast("Game loaded", true); }
   };
@@ -734,7 +784,7 @@
   const openAsked = () => { openSheet("asked"); $("#sheet-b").scrollTop = askedY; };
   const again = keep => () => { if (!keep) { openAsked(); return; } view = keep; keep.them = false; keep.q.dist = keep.q.alt = undefined; draw(); dock(); showView(); };
   Object.assign(DO, {
-    mode: v => { const on = v === "hide"; if (on === H.on) return; if (C) endCompose(); if (view) clearView(); card = null; past = []; nopin = false; H.on = on; saveH(); closeSheet(); toast(""); refresh(); home(); },
+    mode: v => { const on = v === "hide"; if (on === H.on) return; if (C) endCompose(); if (ME) ME.cam = false; if (view) clearView(); card = null; past = []; nopin = false; H.on = on; saveH(); closeSheet(); toast(""); refresh(); home(); meStart(); },
     again: () => { act(h => { Object.assign(h, blank(), { on: true }); }); closeSheet(); toast("New round", true); home(); }, shots: () => openSheet("shots"),
     myspot: () => pick("spot"), spotat: v => { const s = G.W.stations.find(s => s.key === v); pick("spot", null, { at0: [s.lon, s.lat] }); C.want = v; follow(); }, mystn: v => { C.want = v; aim(); ink(); tellPin(); },
     asked: () => { nopin = false; askedY = 0; pick("them", openAsked, { first: 1 }); }, skip: () => { const then = C.then; nopin = true; endCompose(); draw(); dock(); then(); },
@@ -763,6 +813,7 @@
     const k = e.target.dataset.ch, v = e.target.dataset.v; if (e.target.id === "c-r" && C) { zoomRing(); return; } if (!k) return;
     if (k === "adm") act(s => { s.adm[+v] = e.target.value; }, true);
     if (k === "place") act(s => { const o = s.places[e.target.dataset.k] = s.places[e.target.dataset.k] || {}; o.off = o.off || {}; if (e.target.checked) delete o.off[v]; else o.off[v] = 1; }, true);
+    if (k === "gps") { ME.auto = e.target.checked; ME.off = ME.cam = false; keepMe(ME.auto ? "1" : "0"); ME.known = true; meStart(); }
     if (k === "layer") { V[v] = e.target.checked; if (v === "names") for (const l of ["hoods", "boro"]) map.setLayoutProperty(l, "visibility", V.names ? "visible" : "none"); compute(); draw(); dock(); }
   });
   const SIFT = { "stn-q": ".stn li", "pl-q": ".pl li" }, sift = (q, sel) => { const w = NYC.norm(q).split(" ").filter(Boolean); document.querySelectorAll(sel).forEach(li => { const t = li.dataset.n.split(" "); li.hidden = !w.every(a => t.some(b => b.startsWith(a))); }); };
@@ -815,6 +866,8 @@
   }
   const sorted = o => Array.isArray(o) ? o.map(sorted) : o && typeof o === "object" ? Object.fromEntries(Object.keys(o).sort().filter(k => o[k] !== undefined).map(k => [k, sorted(o[k])])) : o;
 
+  if (ME) { const b = document.createElement("button"); b.id = "loc"; b.className = "ic me"; b.dataset.do = "here"; b.setAttribute("aria-label", "Show where I am"); b.innerHTML = icon("gps"); $("#top").after(b); }
+
   /* ---------- start ---------- */
   const say = (t, p) => { const e = $("#load-t"); if (e) e.textContent = t; const b = $("#load-b"); if (b && p !== undefined) b.style.width = Math.min(100, p * 100) + "%"; };
   let got = 0; const tick = n => { got += n; say("Loading the map of New York City", .15 + .85 * got / 693400); };
@@ -831,18 +884,18 @@
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "© OpenStreetMap contributors, NYC Open Data, MTA" }), "top-left");
     window.hsmap = map;
     map.on("load", () => {
-      ready = true; draw(); if (!C) home(); document.body.classList.add("ready"); if ("app" in document.documentElement.dataset && innerHeight > innerWidth && $("#edge").offsetHeight > 20) setTimeout(() => toast("Blurry at the top? Delete this icon and add it again from Safari."), 900); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
+      ready = true; draw(); if (!C) home(); meStart(); document.body.classList.add("ready"); if ("app" in document.documentElement.dataset && innerHeight > innerWidth && $("#edge").offsetHeight > 20) setTimeout(() => toast("Blurry at the top? Delete this icon and add it again from Safari."), 900); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
       const at = document.querySelector(".maplibregl-ctrl-attrib"); if (at) at.classList.remove("maplibregl-compact-show"), at.removeAttribute("open");
       NYC.loadStreets().then(() => { map.getSource("streets").setData(NYC.streetPicture()); G.streets = 1; if (H.on || S.qs.some(q => q.k === "street")) refresh(); if (C && C.q.k === "street") { follow(); settle(0); } }).catch(() => toast("Street names didn’t load. Everything else works."));
     });
     /* fingers on the map: while one is down nothing else may move it, and nothing heavy runs */
-    const rest = () => { if (!C) return; if (!map.isEasing()) C.goal = null; if (late && resting()) { late = false; seat(); } settle(); };
+    const rest = () => { if (!C) { if (ME && ME.cam === "new" && ME.at && resting()) toMe(); return; } if (!map.isEasing()) C.goal = null; if (late && resting()) { late = false; seat(); } if (C.due && resting()) toMe(); settle(); };
     const box = $("#map"), touch = e => { const was = finger; finger = e.touches.length; if (was && !finger) rest(); };
     for (const t of ["touchstart", "touchend", "touchcancel"]) box.addEventListener(t, touch, { passive: true, capture: true });
     box.addEventListener("mousedown", () => { finger = 1; }, true); addEventListener("mouseup", () => { if (finger) { finger = 0; rest(); } }, true);
-    map.on("movestart", () => { if (C) document.body.classList.add("stale"); }); map.on("move", follow); map.on("moveend", rest);
+    map.on("movestart", () => { if (C && !quiet) document.body.classList.add("stale"); quiet = false; }); map.on("move", follow); map.on("moveend", rest); map.on("dragstart", byHand);
     map.on("click", e => {
-      if (C) { if (!C.nopin) go(e.lngLat.lng, e.lngLat.lat); return; } if (view) return;
+      if (C) { byHand(); if (!C.nopin) go(e.lngLat.lng, e.lngLat.lat); return; } if (view) return;
       const box = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], pin = map.queryRenderedFeatures(box, { layers: ["pins"] })[0]; if (pin) { DO.show(pin.properties.id); return; }
       const f = map.queryRenderedFeatures(box, { layers: ["stn", "stn-x"] }); if (f.length && map.getZoom() > 10.5) { f.sort((a, b) => { const d = q => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); }; return d(a) - d(b); }); card = f[0].properties.key; dock(); } else if (card) { card = null; dock(); }
     });
