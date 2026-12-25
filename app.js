@@ -4,7 +4,11 @@
 (async () => {
   const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const MI = Geo.MILE, KEY = "hide-seek-map.v1", clone = o => JSON.parse(JSON.stringify(o));
-  const COL = { match: "#2563c9", measure: "#14804f", thermo: "#b95300", radar: "#7a3fc4", tent: "#b8236f", photo: "#0a7489", draw: "#51666b", end: "#c2371b", spot: "#0b7d5e", them: "#c2371b", from: "#b95300" }, HAND = { draw: "By hand", end: "Endgame zone" };
+  /* The colors of the game's own question menu: navy, green, yellow, orange, purple, light blue. COL is for the map, deep enough to be seen on it.
+     UI is for headers and buttons where that differs: yellow, orange and light blue only read as themselves when they are bright, so they carry dark words (ON). */
+  const COL = { match: "#24478a", measure: "#21793b", thermo: "#bd8300", radar: "#dd6414", tent: "#7c4aa3", photo: "#2f7fa3", draw: "#51666b", end: "#c2371b", spot: "#0b7d5e", them: "#c2371b", from: "#bd8300" };
+  const UI = { match: "light-dark(#253a5e,#33507f)", thermo: "#f5b833", from: "#f5b833", radar: "#f58040", photo: "#8cbfd6" }, ON = { thermo: "#0e333d", from: "#0e333d", radar: "#0e333d", photo: "#0e333d" }, PINS = { thermo: "#e6a417", radar: "#ea6f2b" };
+  const hue = k => `--c:${UI[k] || COL[k]};--on:${ON[k] || "#fff"}`, HAND = { draw: "By hand", end: "Endgame zone" };
   const SYS = { Subway: "Subway", SIR: "Staten Island Railway", LIRR: "LIRR", "Metro-North": "Metro-North", PATH: "PATH", Ferry: "NYC Ferry and SI Ferry", AirTrain: "AirTrain JFK", Tram: "Roosevelt Island Tram" };
   const SIZE = { S: ["Small", "¼ mile hiding zones. No tentacles."], M: ["Medium", "¼ mile hiding zones."], L: ["Large", "½ mile hiding zones. Every question."] };
 
@@ -154,7 +158,7 @@
         { id: "gp-a", type: "fill", source: "gp", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": ["get", "c"], "fill-opacity": .13 } },
         { id: "gp", type: "circle", source: "gp", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": ["get", "c"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.6 } },
         { id: "pins", type: "circle", source: "pins", paint: { "circle-radius": 11, "circle-color": ["get", "c"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.4, "circle-opacity": ["get", "o"] } },
-        { id: "pins-n", type: "symbol", source: "pins", layout: { "text-field": ["get", "n"], "text-font": FB, "text-size": 14, "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": "#ffffff", "text-opacity": ["get", "o"] } }
+        { id: "pins-n", type: "symbol", source: "pins", layout: { "text-field": ["get", "n"], "text-font": FB, "text-size": 14, "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": ["get", "t"], "text-opacity": ["get", "o"] } }
       ]
     };
   }
@@ -173,7 +177,7 @@
     set("stn", FC(G.W.stations.map(s => F({ type: "Point", coordinates: [s.lon, s.lat] }, { n: s.n, ok: s.ok, key: s.key }))));
     const pins = [], trail = [];
     live().forEach((q, i) => {
-      if (!q.p || q.c === "end" || (C && C.edit === q.id)) return; const c = COL[q.c], o = q.off ? .4 : 1, dot = (p, n) => pins.push(F({ type: "Point", coordinates: p }, { c, n, o, id: q.id }));
+      if (!q.p || q.c === "end" || (C && C.edit === q.id)) return; const c = COL[q.c], o = q.off ? .4 : 1, dot = (p, n) => pins.push(F({ type: "Point", coordinates: p }, { c: ON[q.c] ? UI[q.c] : c, t: ON[q.c] || "#ffffff", n, o, id: q.id }));
       if (q.p2) { trail.push(F({ type: "LineString", coordinates: [q.p, q.p2] }, { c })); dot(q.p2, String(i + 1)); } else dot(q.p, String(i + 1));
     });
     set("pins", FC(V.pins ? pins : [])); set("trail", FC(V.pins ? trail : [])); drawHider();
@@ -210,7 +214,7 @@
   function dropPin(at, zoom = 12, exact) {
     const h = hole(); spot = { x: h.x, y: h.y }; zoomRound(true);
     map.jumpTo({ center: at || map.unproject([h.x, h.y]), zoom: at ? exact ? zoom : Math.max(map.getZoom(), zoom) : map.getZoom(), padding: room(spot) });
-    const e = $("#cross"); e.style.color = COL[C.q.c]; e.classList.toggle("hollow", C.pin === "from"); $("#cross-t").textContent = C.th ? C.pin === "from" ? "Start" : "End" : ""; e.hidden = false; follow();
+    const e = $("#cross"); e.style.color = PINS[C.q.c] || COL[C.q.c]; e.classList.toggle("hollow", C.pin === "from"); $("#cross-t").textContent = C.th ? C.pin === "from" ? "Start" : "End" : ""; e.hidden = false; follow();
   }
   function liftPin() {
     if (spot) { spot = null; const r = $("#map").getBoundingClientRect(); map.jumpTo({ center: map.unproject([r.width / 2, r.height / 2]), padding: flat }); zoomRound(false); }
@@ -310,12 +314,12 @@
   function panel() {
     if (C.pin) { pinPanel($("#dock")); if (ready && spot) { seat(); follow(); } return; }
     const { q, it } = C, cat = q.c === "draw" ? { n: C.bound ? "Play area" : "Mark by hand" } : Rules.cat(q.c), dk = $("#dock"); let h = "";
-    const head = (t, sub) => `<header class="ch" style="--c:${COL[q.c]}"><div><b>${esc(t)}</b><p>${esc(sub)}</p></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header>`;
+    const head = (t, sub) => `<header class="ch" style="${hue(q.c)}"><div><b>${esc(t)}</b><p>${esc(sub)}</p></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header>`;
     const find = C.nopin ? "" : `<div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`;
-    const two = (y, n) => `<div class="ans"><button data-do="answer" data-v="yes" style="--c:${COL[q.c]}"><b>${y}</b><small id="c-y">&nbsp;</small></button><button data-do="answer" data-v="no"><b>${n}</b><small id="c-n">&nbsp;</small></button></div>`;
+    const two = (y, n) => `<div class="ans"><button data-do="answer" data-v="yes" style="${hue(q.c)}"><b>${y}</b><small id="c-y">&nbsp;</small></button><button data-do="answer" data-v="no"><b>${n}</b><small id="c-n">&nbsp;</small></button></div>`;
     const info = t => `<p id="c-info" class="info">${t || "&nbsp;"}</p>`;
     if (q.c === "draw") {
-      const n = C.ring.length, round = q.k === "circle", wait = !round && n < 3 ? "disabled" : "", side = (v, t) => `<button data-do="answer" data-v="${v}" ${wait} style="--c:${COL.draw}"><b>${t}</b><small id="c-${v[0]}">&nbsp;</small></button>`;
+      const n = C.ring.length, round = q.k === "circle", wait = !round && n < 3 ? "disabled" : "", side = (v, t) => `<button data-do="answer" data-v="${v}" ${wait} style="${hue("draw")}"><b>${t}</b><small id="c-${v[0]}">&nbsp;</small></button>`;
       h = head(cat.n, round ? "Put the pin in the middle and pick how far out to go." : n < 3 ? "Drag the map and drop a corner at each turn." : "Add more corners, or finish.") + find;
       if (!C.bound && !C.edit) h += chips("shape", [["draw", "Corners"], ["circle", "Circle"]], q.k);
       h += round ? chips("reach", [...REACH.map(r => [r, Rules.span(r)]), ["x", "Choose"]], C.free ? "x" : q.r) + (C.free ? `<label class="num">Radius <input id="c-r" type="number" inputmode="decimal" min="0.01" max="50" step="0.05" value="${+q.r.toFixed(2)}"> miles</label>` : "")
@@ -347,7 +351,7 @@
   const frame = () => fit(Geo.circles(sides(C.q)[0], G.zone));
   function linePanel(q) {
     if (!q.line) return `<b>Which line are you riding?</b>` + picker();
-    const [on, off] = sides(q), all = G.W.stations.filter(s => Rules.onLine(s, q.line)).length, R = 2 * G.zone, both = on.some(a => off.some(b => Math.hypot(a.x - b.x, a.y - b.y) < R)), far = Rules.miles(G.zone / MI), btn = (v, t, d) => `<button data-do="answer" data-v="${v}" style="--c:${COL.match}"><b>${t}</b><small>${d}</small><small id="c-${v[0]}">&nbsp;</small></button>`;
+    const [on, off] = sides(q), all = G.W.stations.filter(s => Rules.onLine(s, q.line)).length, R = 2 * G.zone, both = on.some(a => off.some(b => Math.hypot(a.x - b.x, a.y - b.y) < R)), far = Rules.miles(G.zone / MI), btn = (v, t, d) => `<button data-do="answer" data-v="${v}" style="${hue("match")}"><b>${t}</b><small>${d}</small><small id="c-${v[0]}">&nbsp;</small></button>`;
     if (!on.length) return `<div class="key"><p><span>No ${bullet(q.line)}stop fits the other answers</span></p></div><div class="ans">${btn("yes", "Yes, it does", "Can’t be")}${btn("no", "No, it doesn’t", "Changes nothing")}</div><button class="link" data-do="reline">Change the line</button>`;
     return `<div class="key" style="--c:${COL.match}"><p><i${both ? "" : ` class="d"`}></i><span>${far} around every ${bullet(q.line)}stop${on.length < all ? " that still fits" : ""}</span></p>${both ? `<p><i class="d"></i><span>Where no other station is that close</span></p>` : ""}</div><div class="ans">${btn("yes", "Yes, it does", "Only the blue stays")}${btn("no", "No, it doesn’t", `The ${both ? "dark " : ""}blue goes`)}</div><button class="link" data-do="reline">Change the line</button>`;
   }
@@ -524,9 +528,9 @@
   const SHEETS = {
     ask() {
       const last = new Map(), kept = ["match", "measure", "photo"]; live().forEach((q, i) => last.set(q.c + q.k + (kept.includes(q.c) ? "" : q.r), [q, i + 1]));
-      const nav = `<nav class="chips cat" aria-label="Question types">${Rules.CATS.map(c => `<button data-do="jump" data-v="${c.id}" aria-pressed="${c.id === ruleTab}" style="--c:${COL[c.id]}">${icon(c.id)}${c.n}</button>`).join("")}</nav>`;
+      const nav = `<nav class="chips cat" aria-label="Question types">${Rules.CATS.map(c => `<button data-do="jump" data-v="${c.id}" aria-pressed="${c.id === ruleTab}" style="${hue(c.id)}">${icon(c.id)}${c.n}</button>`).join("")}</nav>`;
       return ["Ask a question", nav + Rules.CATS.map(c => {
-        const head = `<section class="qs" id="q-${c.id}" style="--c:${COL[c.id]}"><header>${icon(c.id)}<div><h3>${c.n}</h3><p>${esc(c.ask)}</p><small>${c.cost}. ${c.id === "photo" ? S.size === "L" ? 20 : 10 : 5} minutes to answer.</small></div></header>`;
+        const head = `<section class="qs" id="q-${c.id}" style="${hue(c.id)}"><header>${icon(c.id)}<div><h3>${c.n}</h3><p>${esc(c.ask)}</p><small>${c.cost}. ${c.id === "photo" ? S.size === "L" ? 20 : 10 : 5} minutes to answer.</small></div></header>`;
         if (c.id === "tent" && S.size === "S") return head + `<p class="note">Small games don’t use tentacles.</p></section>`;
         if (c.id === "photo") return head + Rules.ITEMS.photo.filter(([, l]) => l[0].z.includes(S.size)).map(([g, l]) => `<h4>${esc(g)}</h4><ul class="snap">` + l.map(i => {
           const a = last.get("photo" + i.k);
@@ -544,11 +548,11 @@
     },
     log() {
       const l = live(); const rows = G.steps.map(({ q, m2, was }, i) => {
-        if (q.c === "photo") { const it = Rules.item("photo", q.k) || { n: "Photo", d: "" }; return `<li style="--c:${COL.photo}"><i>${i + 1}</i><div class="main"><b>${esc(it.n)}</b><span>Photo: ${esc(it.d)}</span><small>Asked at ${clock(q.t)}</small></div><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }
+        if (q.c === "photo") { const it = Rules.item("photo", q.k) || { n: "Photo", d: "" }; return `<li style="${hue("photo")}"><i>${i + 1}</i><div class="main"><b>${esc(it.n)}</b><span>Photo: ${esc(it.d)}</span><small>Asked at ${clock(q.t)}</small></div><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }
         const d = Rules.describe(q, G.W, S), cut = was ? (was - m2) / was * 100 : 0, c = HAND[q.c] || Rules.cat(q.c).n, tm = clock(q.t), at = q.p2 || q.p, n = at && G.W.stations.length ? (p => G.W.stations[Geo.nearest(G.W.stations, p[0], p[1]).i].n)(Geo.fwd(at[0], at[1])) : "";
-        return `<li class="${q.off ? "off" : ""}" style="--c:${COL[q.c]}"><i>${i + 1}</i><button class="main" data-do="show" data-v="${q.id}"><b>${esc(d.a)}</b><span>${esc(c)}${d.t ? ": " + esc(d.t.toLowerCase()) : ""}</span><small>${tm}${n ? ", near " + esc(n) : ""}. ${q.off ? "Switched off" : q.a === "null" || q.a === "veto" ? "No effect" : cut < .05 ? "Cut nothing" : "Cut " + pc(cut) + "%"}</small></button><button class="ic" data-do="toggle" data-v="${q.id}" aria-label="${q.off ? "Switch on" : "Switch off"}" aria-pressed="${!q.off}">${icon(q.off ? "eyeoff" : "eye")}</button>${q.k === "draw" || q.c === "end" ? "" : `<button class="ic" data-do="edit" data-v="${q.id}" aria-label="Edit">${icon("pen")}</button>`}<button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`;
+        return `<li class="${q.off ? "off" : ""}" style="${hue(q.c)}"><i>${i + 1}</i><button class="main" data-do="show" data-v="${q.id}"><b>${esc(d.a)}</b><span>${esc(c)}${d.t ? ": " + esc(d.t.toLowerCase()) : ""}</span><small>${tm}${n ? ", near " + esc(n) : ""}. ${q.off ? "Switched off" : q.a === "null" || q.a === "veto" ? "No effect" : cut < .05 ? "Cut nothing" : "Cut " + pc(cut) + "%"}</small></button><button class="ic" data-do="toggle" data-v="${q.id}" aria-label="${q.off ? "Switch on" : "Switch off"}" aria-pressed="${!q.off}">${icon(q.off ? "eyeoff" : "eye")}</button>${q.k === "draw" || q.c === "end" ? "" : `<button class="ic" data-do="edit" data-v="${q.id}" aria-label="Edit">${icon("pen")}</button>`}<button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`;
       });
-      if (H.on) return ["Log", l.length ? `<ol class="log">${l.map((q, i) => { const p = q.c === "photo", d = p ? { a: (Rules.item("photo", q.k) || { n: "Photo" }).n, t: "Photo" } : Rules.describe(q, G.W, S); return `<li class="${q.off ? "off" : ""}" style="--c:${COL[q.c]}"><i>${i + 1}</i>${p ? `<div class="main">` : `<button class="main" data-do="show" data-v="${q.id}">`}<b>${esc(d.a)}</b><span>${esc(d.t || Rules.cat(q.c).n)}</span></${p ? "div" : "button"}><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }).join("")}</ol><button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>Clear your spot and your answers?</p><div class="row"><button class="cta" data-do="again">Clear</button><button data-do="round0">Cancel</button></div></div>` : `<p class="note">Nothing yet</p>`];
+      if (H.on) return ["Log", l.length ? `<ol class="log">${l.map((q, i) => { const p = q.c === "photo", d = p ? { a: (Rules.item("photo", q.k) || { n: "Photo" }).n, t: "Photo" } : Rules.describe(q, G.W, S); return `<li class="${q.off ? "off" : ""}" style="${hue(q.c)}"><i>${i + 1}</i>${p ? `<div class="main">` : `<button class="main" data-do="show" data-v="${q.id}">`}<b>${esc(d.a)}</b><span>${esc(d.t || Rules.cat(q.c).n)}</span></${p ? "div" : "button"}><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }).join("")}</ol><button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>Clear your spot and your answers?</p><div class="row"><button class="cta" data-do="again">Clear</button><button data-do="round0">Cancel</button></div></div>` : `<p class="note">Nothing yet</p>`];
       return ["Question log", (l.length ? `<ol class="log">${rows.join("")}</ol>` : `<div class="empty"><b>Nothing asked yet (・_・ヾ</b><p>Every answer lands here. You can switch one off to see what it changed, fix it, or delete it.</p><button class="cta" data-do="ask">Ask a question</button></div>`)
         + `<h4>By hand</h4><button class="wide" data-do="byhand">Rule out an area yourself</button><p class="note">Draw its corners, or a circle around a point. For photo clues, spots you’ve searched, or anything the questions don’t cover.</p>` + (l.length ? `<button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>This clears the questions and crossed-off stations. The play area stays.</p><div class="row"><button class="cta" data-do="round2">Clear and start</button><button data-do="round0">Keep playing</button></div></div>` : "")];
     },
@@ -653,7 +657,7 @@
   }
   function pinPanel(dk) {
     const k = C.pin, [t, go] = PIN[C.th && k === "them" ? "end" : k]; dk.className = "compose hid"; C.chips = null;
-    dk.innerHTML = `<header class="ch one" style="--c:${COL[k]}"><div><b>${t}</b></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header><div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`
+    dk.innerHTML = `<header class="ch one" style="${hue(k)}"><div><b>${t}</b></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header><div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`
       + (k === "spot" ? `<div id="c-stn" class="chips one"></div>` : "") + `<div class="row">${C.first ? `<button data-do="skip">Skip</button>` : ""}<button class="cta" id="c-go" data-do="pinned">${go}</button></div>`; meLook();
   }
   /* the stations whose zone the pin is in. The button itself says when there is none. */
@@ -685,7 +689,7 @@
   const mineOf = (q, L) => q.c === "match" ? q.k === "name" ? String(L.len) : named(q, L) : q.k === "alt" ? Rules.feet(L.alt) + " ft" : !L.d && q.k === "park" ? "Inside" : Rules.dist(L.d);
   function answerDock(d) {
     const { q, it } = view, R = view.R = solve(q), cat = Rules.cat(q.c), wide = q.c === "radar" || q.c === "thermo", cta = (t, a) => `<button class="cta" data-do="${a}">${t}</button>`;
-    let h = `<header class="ch bk" style="--c:${COL[q.c]}"><button class="ic" data-do="toasked" aria-label="Back">${icon("back")}</button><div><b>${cat.n}${wide ? it.r === 0 ? "" : ": " + Rules.miles(q.r) : ": " + esc(q.c === "photo" ? it.n : it.n.toLowerCase())}</b></div></header>`;
+    let h = `<header class="ch bk" style="${hue(q.c)}"><button class="ic" data-do="toasked" aria-label="Back">${icon("back")}</button><div><b>${cat.n}${wide ? it.r === 0 ? "" : ": " + Rules.miles(q.r) : ": " + esc(q.c === "photo" ? it.n : it.n.toLowerCase())}</b></div></header>`;
     if (q.c === "photo") { d.innerHTML = h + `<p>${esc(it.d)}</p>` + cta("Log it", "answered"); return; }
     if (q.k === "coast") h += chips("coast", [["", "Rulebook coast"], ["1", "Any shoreline"]], q.shore ? "1" : "");
     if (q.c === "radar" && it.r === 0) h += `<label class="num"><input id="v-r" type="number" inputmode="decimal" min="0.05" max="500" step="0.05" value="${q.r}" aria-label="Distance"> miles</label>`;
@@ -748,7 +752,7 @@
       const right = (q, R) => R.a ? `<i class="${good(R.a) ? "y" : ""}">${esc(Hide.word(q, R))}</i>` : R.need === "line" ? `<i class="o">Which line?</i>` : R.need === "farther" ? "<span>Too short</span>" : R.A ? `<span>${esc(mineOf(q, R.A))}</span>` : "";
       const row = (q, n, end) => `<button class="ar" data-do="see" data-v="${q.c}|${q.k}|${q.r ?? ""}"><b>${esc(n)}</b>${end}</button>`;
       const c = cats.find(c => c.id === ruleTab) || cats[0], l = c.id === "photo" ? shotList() : Rules.ITEMS[c.id].flatMap(([, l]) => l).filter(i => !i.z || i.z.includes(S.size));
-      return ["What did they ask?", (c.id === "thermo" ? `<div class="wh">${pinIcon("from")}<b>Start</b><span>${near(H.from)}</span>${moveBtn(H.from, "fromat", "Start")}</div><div class="wh">${pinIcon("them")}<b>End</b><span>${near(end)}</span>${moveBtn(end, "themat", "End")}</div>` : `<div class="wh">${pinIcon("them")}<b class="w">${end ? near(end) : "No pin"}</b>${moveBtn(end, "themat", "pin")}</div>`) + `<div class="tabs" role="group" aria-label="Question types">${cats.map(t => `<button data-do="tab" data-v="${t.id}" aria-pressed="${t === c}" style="--c:${COL[t.id]}">${t.n}</button>`).join("")}</div>`
+      return ["What did they ask?", (c.id === "thermo" ? `<div class="wh">${pinIcon("from")}<b>Start</b><span>${near(H.from)}</span>${moveBtn(H.from, "fromat", "Start")}</div><div class="wh">${pinIcon("them")}<b>End</b><span>${near(end)}</span>${moveBtn(end, "themat", "End")}</div>` : `<div class="wh">${pinIcon("them")}<b class="w">${end ? near(end) : "No pin"}</b>${moveBtn(end, "themat", "pin")}</div>`) + `<div class="tabs" role="group" aria-label="Question types">${cats.map(t => `<button data-do="tab" data-v="${t.id}" aria-pressed="${t === c}" style="${hue(t.id)}">${t.n}</button>`).join("")}</div>`
         + l.map(i => { const q = { c: c.id, k: i.k, r: i.r }; return row(q, i.r === 0 ? "Other distance" : i.n, c.id === "photo" || i.r === 0 ? "" : right(q, solve(q))); }).join("")];
     },
     shots: () => ["Photos", `<ul class="sh">${shotList().map(p => `<li><details><summary>${esc(p.n)}${icon("go")}</summary><p>${esc(p.d)}</p></details></li>`).join("")}</ul>`],
