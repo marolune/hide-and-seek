@@ -229,20 +229,22 @@
     go(p[0], p[1], Math.max(map.getMinZoom(), Math.min(C.q.k === "circle" ? 17 : 15, Math.log2(40075016.7 * Math.cos(p[1] * Math.PI / 180) * px / 512 / (C.q.r * MI)))));
   }
 
-  /* ---------- where the seekers are, live ----------
-     Only on a site that may ask for it (hsGPS), and only for seekers. A blue dot moves with the phone the whole time the map is open. While a question is open its pin starts on
-     the dot and moves with it, until somebody moves the pin by hand. No signal, or not allowed: the pin stays where it always started, to be dragged.
-     The location itself is never stored or sent, only the pin that gets logged. */
+  /* ---------- where this phone is ----------
+     Only on a site that may ask for it (hsGPS).
+     Seekers: live. A blue dot moves with the phone the whole time the map is open. While a question is open its pin starts on the dot and moves with it, until somebody moves the pin by hand.
+     The hider: only while they set their spot. The pin starts on the dot, "Hide here" keeps it, and the phone stops looking. Nothing but the hider moves a spot that is set.
+     No signal, or not allowed: the pin stays where it always started, to be dragged. The location itself is never stored or sent, only the pin that is set or logged. */
   const ME = window.hsGPS && navigator.geolocation ? { auto: true, known: false, watch: null, at: null, off: false, told: true, cam: false, old: false } : null, GPS = "hide-seek-map.gps";
   const keepMe = v => { try { localStorage.setItem(GPS, v); } catch { } };
   if (ME) {
     try { const v = localStorage.getItem(GPS); ME.auto = v !== "0"; ME.known = v === "1"; } catch { }
     document.addEventListener("visibilitychange", () => { if (!document.hidden && ME.watch !== null) { deaf(); listen(); } });      // phones let go of it in a pocket
   }
-  const meBtn = () => ME && !H.on ? `<button class="ic me" id="c-me" data-do="me" aria-label="Put the pin at my location">${icon("gps")}</button>` : "";
+  const mayMe = () => !H.on || !!(C && C.pin === "spot");
+  const meBtn = () => ME && mayMe() ? `<button class="ic me" id="c-me" data-do="me" aria-label="Put the pin at my location">${icon("gps")}</button>` : "";
   function meLook() {
     if (!ME) return; const look = (e, on) => { if (e) { e.setAttribute("aria-pressed", on && !!ME.at); e.classList.toggle("busy", on && !ME.at); } }; look($("#c-me"), !!(C && C.me)); look($("#loc"), ME.cam);
-    const a = !H.on && ME.watch !== null && ME.at, o = { c: ME.old ? "#7b8c90" : "#1a73e8" };
+    const a = mayMe() && ME.watch !== null && ME.at, o = { c: ME.old ? "#7b8c90" : "#1a73e8" };
     set("gp", !a ? none : FC([...(a.acc > 15 ? [F(Geo.toGeo(Geo.circle(...Geo.fwd(a.lon, a.lat), Math.min(a.acc, 5000), 90)), o)] : []), F({ type: "Point", coordinates: [a.lon, a.lat] }, o)]));
   }
   const ASK = { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 };
@@ -252,10 +254,10 @@
   function meStart() { if (!ME) return; if (!H.on && ME.auto && ME.known && !ME.off) listen(); else if (!(C && C.me) && !ME.cam) deaf(); meLook(); }
   const fresh1 = () => ME.at && Date.now() - ME.at.t < 30000;
   function seekMe() { ME.told = false; listen(); if (!fresh1()) navigator.geolocation.getCurrentPosition(found, lost, ASK); }
-  function followMe(near) { if (!ME || !C || H.on) return; C.me = true; C.shown = !!near; seekMe(); if (fresh1()) toMe(); meLook(); }
+  function followMe(near) { if (!ME || !C || !mayMe()) return; C.me = true; C.shown = !!near; seekMe(); if (fresh1()) toMe(); meLook(); }
   function byHand() { if (ME) ME.cam = false; if (C) C.me = C.due = false; meLook(); }
   function found(p) {
-    if (H.on) return; const age = Date.now() - p.timestamp; if (age > 120000 && age < 864e5) return;       // a leftover from before the tunnel
+    if (!mayMe()) return; const age = Date.now() - p.timestamp; if (age > 120000 && age < 864e5) return;       // a leftover from before the tunnel
     ME.at = { lon: +p.coords.longitude.toFixed(6), lat: +p.coords.latitude.toFixed(6), acc: p.coords.accuracy, t: Date.now() }; ME.off = ME.old = false; if (!ME.known) { ME.known = true; if (ME.auto) keepMe("1"); }
     if (C ? C.me : ME.cam) toMe(); meLook();
   }
@@ -271,7 +273,9 @@
     if (!resting()) { if (C) C.due = true; return; } if (C) C.due = false;
     if (C ? !C.shown : ME.cam === "new") {
       if (C) C.shown = true; else ME.cam = true;
-      if (C && C.q.c === "radar") zoomRing(p); else go(p[0], p[1], Math.max(map.getZoom(), 14)); if (a.acc > 300) toast(`Your location is only good to about ${Rules.dist(a.acc)}.` + (C ? " Check the pin." : ""));
+      if (C && C.q.c === "radar") zoomRing(p); else go(p[0], p[1], Math.max(map.getZoom(), C && C.pin ? 14.8 : 14)); const me = C;
+      /* the first few seconds are often rough, so it gets those before a word is said */
+      setTimeout(() => { if (C === me && (C ? C.me : ME.cam) && ME.at && ME.at.acc > (C && C.pin ? 60 : 300)) toast(`Your location is only good to about ${Rules.dist(ME.at.acc)}.` + (C ? " Check the pin." : "")); }, 4000);
     } else { const o = C ? C.at : (h => { const c = map.unproject([h.x, h.y]); return [c.lng, c.lat]; })(hole()); if (Hide.far(o, p) > 3) { quiet = true; go(p[0], p[1]); } }
     if (C && C.q.c === "draw") byHand();       // drawing takes the spot once, then the finger leads
   }
@@ -636,6 +640,7 @@
     if (!at && other) at = [other[0] - .006, other[1]];      // an end that isn't set yet begins beside the other one, not on top of it
     if (!at && map.getZoom() < 12) { const s = nearStn(m); at = s ? [s.lon, s.lat] : m; }
     dots(); dropPin(at || undefined, other ? bothIn(at, other) : z, !!other); settle(0);
+    if (ME && C.pin === "spot" && !H.spot && !C.at0 && ME.auto && !ME.off) followMe();      // a spot that is already set, or a station that was tapped, comes first
   }
   /* the thermometer's other pin while one of them is being moved */
   const otherEnd = () => C && C.th ? C.pin === "from" ? !nopin && H.them : H.from : null;
@@ -648,8 +653,8 @@
   }
   function pinPanel(dk) {
     const k = C.pin, [t, go] = PIN[C.th && k === "them" ? "end" : k]; dk.className = "compose hid"; C.chips = null;
-    dk.innerHTML = `<header class="ch one" style="--c:${COL[k]}"><div><b>${t}</b></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header><div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button></div>`
-      + (k === "spot" ? `<div id="c-stn" class="chips one"></div>` : "") + `<div class="row">${C.first ? `<button data-do="skip">Skip</button>` : ""}<button class="cta" id="c-go" data-do="pinned">${go}</button></div>`;
+    dk.innerHTML = `<header class="ch one" style="--c:${COL[k]}"><div><b>${t}</b></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header><div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`
+      + (k === "spot" ? `<div id="c-stn" class="chips one"></div>` : "") + `<div class="row">${C.first ? `<button data-do="skip">Skip</button>` : ""}<button class="cta" id="c-go" data-do="pinned">${go}</button></div>`; meLook();
   }
   /* the stations whose zone the pin is in. The button itself says when there is none. */
   function tellPin() {
