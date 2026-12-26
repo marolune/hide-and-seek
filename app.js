@@ -29,10 +29,10 @@
   const pc = v => v <= 0 ? "0" : v < .05 ? "<0.1" : v < 9.95 ? String(+v.toFixed(1)) : v < 99 ? String(Math.round(v)) : v >= 100 ? "100" : v < 99.95 ? String(+v.toFixed(1)) : ">99.9";
 
   /* every change goes through here: remember, change, stamp, work out, save, draw */
-  function act(change, setup) {
-    const mine = H.on && !setup; past.push(JSON.stringify(mine ? { H } : { S })); if (past.length > 60) past.shift();
+  function act(change, setup, soon) {      // soon: the map follows by itself, see setArea
+    const mine = H.on && !setup; if (!soon || !wait) past.push(JSON.stringify(mine ? { H } : { S })); if (past.length > 60) past.shift();
     if (mine) { change(H); saveH(); } else { change(S); if (setup) S.su = Date.now(); writeLocal(); push(); }
-    refresh();
+    if (!soon) refresh();
   }
   function undo() {
     if (!past.length) return; const w = JSON.parse(past.pop()), o = w.S, now = Date.now(); if (view) clearView();
@@ -53,9 +53,9 @@
   /* ---------- working out what is left ---------- */
   let world = NYC;
   function compute() {
-    const key = JSON.stringify([S.area, S.ring, S.size, S.sys, S.adm, S.parkMin, S.places]);
+    const area = BORO.every(i => S.area.includes(i)) ? ["nyc"] : S.area, key = JSON.stringify([area, S.ring, S.size, S.sys, S.adm, S.parkMin, S.places]);
     if (!G || G.key !== key) {
-      let z = S.ring ? Geo.tidy([Geo.ring(S.ring)]) : [], land = world.areaGeo(S.ring && !S.area.length ? ["nyc"] : S.area);
+      let z = S.ring ? Geo.tidy([Geo.ring(S.ring)]) : [], land = world.areaGeo(S.ring && !area.length ? ["nyc"] : area);
       const whole = Geo.shape(land); z = S.ring ? Geo.and(z, whole) : whole;
       if (!z.length) z = whole;
       G = { key, area: z, m2: Geo.area(z), W: world.world(z, S), cache: new Map(), steps: [] };
@@ -488,7 +488,7 @@
   }
 
   /* ---------- the panel at rest ---------- */
-  const areaName = () => S.ring ? "Your boundary" : S.area.map(i => (world.byId.get(i) || { n: "?" }).n).join(" + ");
+  const areaName = () => { const l = S.area; return S.ring ? "Your boundary" : l.includes("nyc") ? nameOf("nyc") : l.length > 1 ? l.length + (odd().length ? " areas" : " boroughs") : nameOf(l[0]); };
   const sq = m => { const v = m / MI / MI; return v < 10 ? v.toFixed(v < 1 ? 2 : 1) : Math.round(v).toLocaleString("en-US"); };
   let card = null;
   function dock() {
@@ -511,7 +511,7 @@
     if (!keep) toast("");
     const s = $("#sheet"), body = $("#sheet-b"), y = keep ? body.scrollTop : 0, side = keep && $(".cat") ? $(".cat").scrollLeft : 0, on = document.activeElement, typed = {};
     if (keep) {
-      if (on && body.contains(on) && (on.tagName === "SELECT" || on.type === "checkbox" || on.type === "radio")) { if (name === "setup") areaBits(); return; }
+      if (on && body.contains(on) && (on.tagName === "SELECT" || on.type === "checkbox")) { if (name === "setup") areaBits(); return; }
       body.querySelectorAll("input[id]:not([type=checkbox]),textarea").forEach(e => { if (e.value) typed[e.id] = e.value; });
     }
     const [t, h] = SHEETS[name.split(":")[0]](name.split(":")[1]); sheetName = name; $("#sheet-t").textContent = t; body.innerHTML = h;
@@ -519,7 +519,7 @@
     s.hidden = false; $("#veil").hidden = false; requestAnimationFrame(() => s.classList.add("up"));
     body.scrollTop = y; if ($(".cat")) { $(".cat").scrollLeft = side; spy(); } if (!keep) $("#sheet-t").focus({ preventScroll: true });
   }
-  function closeSheet() { const s = $("#sheet"); if (!sheetName) return; sheetName = ""; s.classList.remove("up"); $("#toast").classList.remove("low", "hat"); $("#veil").hidden = true; setTimeout(() => { if (!sheetName) s.hidden = true; }, calm ? 0 : 220); if (back) { back = ""; if (C) { panel(); settle(); } } }
+  function closeSheet() { const s = $("#sheet"); if (!sheetName) return; sheetName = ""; if (wait) { clearTimeout(wait); wait = setTimeout(mapArea, 30); } s.classList.remove("up"); $("#toast").classList.remove("low", "hat"); $("#veil").hidden = true; setTimeout(() => { if (!sheetName) s.hidden = true; }, calm ? 0 : 220); if (back) { back = ""; if (C) { panel(); settle(); } } }
   const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const SHEETS = {
     ask() {
@@ -531,7 +531,7 @@
         if (c.id === "photo") return head + `<ul class="snap">` + shotList().map(i => {
           const a = last.get("photo" + i.k);
           return `<li${a ? ` class="done"` : ""}><div><b>${esc(i.n)}</b><p>${esc(i.d)}</p>${a ? `<small><u>${a[1]}</u>Asked at ${clock(a[0].t)}</small>` : ""}</div><button class="mini" data-do="snap" data-v="${i.k}" aria-label="Ask for this photo: ${esc(i.n)}">${a ? "Again" : "Ask"}</button></li>`;
-        }).join("") + `</ul><p class="note">${S.size === "L" ? "" : S.size === "M" ? "Large games have 4 more. Change the size in game setup. " : "Medium and large games have more. Change the size in game setup. "}Photos go in the log and never change the map. If one rules somewhere out, mark it by hand from the log.</p></section>`;
+        }).join("") + `</ul><p class="note">${morePhotos()} Photos go in the log and never change the map. If one rules somewhere out, mark it by hand from the log.</p></section>`;
         return head + Rules.ITEMS[c.id].map(([g, l]) => {
           l = l.filter(i => !i.z || i.z.includes(S.size)); if (!l.length) return "";
           return `<h4>${g}</h4><div class="grid${c.id === "radar" || c.id === "thermo" ? " three" : ""}">` + l.map(i => {
@@ -562,7 +562,7 @@
     setup() {
       const sel = (i, v) => `<label class="sel"><span>${["1st", "2nd", "3rd", "4th"][i]} division</span><select data-ch="adm" data-v="${i}" id="adm-${i}">${Object.entries(Rules.ADM).map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
       return ["Game setup", `<h4 class="t0">You are</h4><div class="opt two"><button data-do="mode" data-v="seek" aria-pressed="${!H.on}"><b>Seeking</b></button><button data-do="mode" data-v="hide" aria-pressed="${H.on}"><b>Hiding</b></button></div>
-        <h4 id="area-h">Play area</h4><ul id="areas" class="one" role="radiogroup" aria-labelledby="area-h">${areaRows()}</ul><button class="wide lite" data-do="bounds">Draw a boundary on the map</button>
+        <h4 id="area-h">Play area</h4><ul id="areas" role="group" aria-labelledby="area-h">${areaRows()}</ul><button class="wide lite" data-do="bounds">Draw a boundary on the map</button>
         <h4>Game size</h4><div class="opt">${Object.entries(SIZE).map(([k, [n, t]]) => `<button data-do="size" data-v="${k}" aria-pressed="${S.size === k}"><b>${n}</b><small>${t}</small></button>`).join("")}</div>
         <h4>Stations the hider can use</h4>${chips("sys", Object.entries(SYS), "").replace(/data-v="([^"]+)" aria-pressed="false"/g, (m, k) => `data-v="${k}" aria-pressed="${S.sys.includes(k)}"`)}
         <h4>Smallest park that counts</h4>${chips("park", [[0, "Any size"], [1, "1 acre"], [5, "5 acres"], [25, "25 acres"]], S.parkMin)}
@@ -581,13 +581,29 @@
       return ["What the map shows", `<ul class="sws">${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
     }
   };
-  /* One play area at a time: the city, or one borough. A boundary drawn on the map, or a mix from an older game, is one more choice in the list until another is picked. */
-  const AREAS = ["nyc", "b1", "b3", "b4", "b2", "b5"], areaNow = () => !S.ring && S.area.length === 1 && AREAS.includes(S.area[0]) ? S.area[0] : "";
+  /* The play area: the whole city, or any of its boroughs. While the city is ticked its boroughs are ticked and locked with it. Untick it and they come loose, all still on, ready for one to be dropped.
+     A boundary drawn on the map, or a smaller place from an older game, is one more row until it is unticked. */
+  const BORO = ["b1", "b3", "b4", "b2", "b5"], nameOf = i => (world.byId.get(i) || { n: "?" }).n, whole = () => !S.ring && S.area.includes("nyc"), odd = () => S.area.filter(i => i !== "nyc" && !BORO.includes(i));
   function areaRows() {
-    const now = areaNow(), l = AREAS.map(id => [id, world.byId.get(id).n, id === "nyc" ? "All five boroughs" : ""]); if (!now) l.push(["", areaName(), S.ring ? "Drawn on the map" : ""]);
-    return l.map(([id, n, t]) => `<li><label><input type="radio" name="area" data-ch="area" data-v="${id}"${id === now ? " checked" : ""}><b>${esc(n)}</b>${t ? `<small>${t}</small>` : ""}</label></li>`).join("");
+    const city = whole(), row = (id, n, on, t) => { const b = BORO.includes(id), off = b && city; return `<li${b ? ` class="in${off ? " off" : ""}" data-do="locked"` : ""}><label><input type="checkbox" data-ch="area" data-v="${id}"${on ? " checked" : ""}${off ? " disabled" : ""}><b>${esc(n)}</b>${t ? `<small>${t}</small>` : ""}</label></li>`; };
+    return row("nyc", nameOf("nyc"), city, "All five boroughs") + BORO.map(i => row(i, nameOf(i), city || !S.ring && S.area.includes(i))).join("")
+      + (S.ring ? row("x", "Your boundary", true, "Drawn on the map") : !city && odd().length ? row("x", odd().map(nameOf).join(" + "), true) : "");
   }
-  function areaBits() { const e = $("#areas"); if (!e) return; const had = e.contains(document.activeElement); e.innerHTML = areaRows(); if (had) e.querySelector(":checked").focus({ preventScroll: true }); }
+  /* the rows stay the same elements, so a quick second tap never lands on one that was just swapped out */
+  function areaBits() {
+    const e = $("#areas"); if (!e) return; const had = e.contains(document.activeElement), t = document.createElement("ul"); t.innerHTML = areaRows(); const rows = [...t.children];
+    while (e.children.length > rows.length) e.lastElementChild.remove();
+    rows.forEach((r, i) => { const o = e.children[i]; if (!o) e.append(r); else if (i > BORO.length) o.replaceWith(r); else { const a = o.querySelector("input"), b = r.querySelector("input"); o.className = r.className; a.checked = b.checked; a.disabled = b.disabled; } });
+    if (had && !e.contains(document.activeElement)) e.querySelector("input").focus({ preventScroll: true });
+  }
+  /* A tick shows and is saved at once. The map follows when the finger rests, so a few quick ticks are one change and one undo. */
+  let wait = 0; const mapArea = () => { wait = 0; compute(); draw(); dock(); fit(G.lit); };
+  function setArea(v, on) {
+    const had = S.ring ? [] : S.area.filter(i => i !== "nyc"), own = S.ring, l = v === "nyc" ? on ? ["nyc"] : BORO : v === "x" ? had.filter(i => BORO.includes(i)) : on ? [...had, v] : had.filter(i => i !== v);
+    if (!l.length && v !== "x") { areaBits(); toast("Tick another borough first"); return; }
+    act(s => { s.area = l.length ? [...BORO.filter(i => l.includes(i)), ...l.filter(i => !BORO.includes(i))] : ["nyc"]; s.ring = null; }, true, true);
+    areaBits(); if (!H.on) $("#area-n").textContent = areaName(); toast(own ? "Boundary removed" : "", true); clearTimeout(wait); wait = setTimeout(mapArea, 500);
+  }
   /* the category chip follows the scroll */
   let io = null;
   function spy() { if (io) io.disconnect(); io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { const id = e.target.id.slice(2); ruleTab = id; document.querySelectorAll(".cat button").forEach(b => { const on = b.dataset.v === id; b.setAttribute("aria-pressed", on); if (on) b.parentNode.scrollTo({ left: b.offsetLeft - 60, behavior: calm ? "auto" : "smooth" }); }); } }, { root: $("#sheet-b"), rootMargin: "-25% 0px -70% 0px" }); document.querySelectorAll(".qs").forEach(s => io.observe(s)); }
@@ -602,6 +618,7 @@
   const pinIcon = k => `<svg class="pin" viewBox="0 0 40 54" aria-hidden="true"><path d="M20 52C20 52 3 32 3 19a17 17 0 0134 0c0 13-17 33-17 33z" fill="${k === "me" ? "#0e333d" : k === "from" ? "#fff" : "#d93c1d"}" stroke="${k === "from" ? COL.from : "#fff"}" stroke-width="${k === "from" ? 4 : 2.5}"/>${k === "me" ? `<circle cx="20" cy="14.500" r="4.200" fill="#3fd3a6"/><path d="M11.500 27.500c.6-5 3.800-7.300 8.500-7.300s7.900 2.300 8.500 7.300z" fill="#3fd3a6"/>` : k === "from" ? `<circle cx="20" cy="19" r="6.5" fill="${COL.from}"/>` : `<path d="M18.500 23.500a6 6 0 100-12 6 6 0 000 12zM23 22l5 5" fill="none" stroke="#fff" stroke-width="2.600" stroke-linecap="round"/>`}</svg>`;
   const stnNow = () => G.W.stations.find(s => s.key === H.stn) || null;
   const nearStn = p => { const [x, y] = Geo.fwd(p[0], p[1]), h = Geo.nearest(G.W.stations, x, y); return h.i < 0 ? null : G.W.stations[h.i]; };
+  const morePhotos = () => S.size === "L" ? "" : (S.size === "M" ? "Large games have 4 more." : "Medium and large games have more.") + " Change the size in game setup.";
   const shotList = () => Rules.ITEMS.photo.flatMap(([, l]) => l.filter(i => i.z.includes(S.size)));
 
   /* the true answer, remembered until somebody moves */
@@ -752,7 +769,7 @@
       return ["What did they ask?", (c.id === "thermo" ? `<div class="wh">${pinIcon("from")}<b>Start</b><span>${near(H.from)}</span>${moveBtn(H.from, "fromat", "Start")}</div><div class="wh">${pinIcon("them")}<b>End</b><span>${near(end)}</span>${moveBtn(end, "themat", "End")}</div>` : `<div class="wh">${pinIcon("them")}<b class="w">${end ? near(end) : "No pin"}</b>${moveBtn(end, "themat", "pin")}</div>`) + `<div class="tabs" role="group" aria-label="Question types">${cats.map(t => `<button data-do="tab" data-v="${t.id}" aria-pressed="${t === c}" style="${hue(t.id)}">${t.n}</button>`).join("")}</div>`
         + l.map(i => { const q = { c: c.id, k: i.k, r: i.r }; return row(q, i.r === 0 ? "Other distance" : i.n, c.id === "photo" || i.r === 0 ? "" : right(q, solve(q))); }).join("")];
     },
-    shots: () => ["Photos", `<ul class="snap">${shotList().map(p => `<li><div><b>${esc(p.n)}</b><p>${esc(p.d)}</p></div></li>`).join("")}</ul>`],
+    shots: () => ["Photos", `<ul class="snap">${shotList().map(p => `<li><div><b>${esc(p.n)}</b><p>${esc(p.d)}</p></div></li>`).join("")}</ul>${morePhotos() ? `<p class="note">${morePhotos()}</p>` : ""}`],
     text: () => ["Copy this", `<textarea id="cp" rows="4" readonly aria-label="Your answer">${esc(copied)}</textarea>`]
   });
 
@@ -778,7 +795,7 @@
     toggle: v => act(s => { const q = s.qs.find(q => q.id === v); q.off = !q.off; q.u = Date.now(); }), drop: v => { act(s => { const q = s.qs.find(q => q.id === v); q.del = true; q.u = Date.now(); }); toast("Deleted", true); },
     edit: v => { const q = S.qs.find(q => q.id === v); if (q.c === "draw") startDraw(false, q); else compose(q.c, q.k, q.r, q); },
     round: () => { $("#round-q").hidden = false; $("#round-q").scrollIntoView({ block: "nearest" }); }, round0: () => $("#round-q").hidden = true, round2: () => { act(s => { s.round = Date.now(); s.qs = []; s.out = {}; }); closeSheet(); toast("New round. Good luck!", true); fit(G.lit); },
-    gostn: v => { const s = G.W.stations.find(s => s.key === v); closeSheet(); card = v; dock(); go(s.lon, s.lat, 14.5); }, uncard: () => { card = null; dock(); },
+    locked: () => { if (whole()) toast("Untick New York City to choose boroughs"); }, gostn: v => { const s = G.W.stations.find(s => s.key === v); closeSheet(); card = v; dock(); go(s.lon, s.lat, 14.5); }, uncard: () => { card = null; dock(); },
     size: v => { act(s => { s.size = v; }, true); }, sys: v => { act(s => { s.sys = s.sys.includes(v) ? s.sys.filter(x => x !== v) : [...s.sys, v]; if (!s.sys.length) s.sys = [v]; }, true); }, park: v => { act(s => { s.parkMin = +v; }, true); },
     addplace: k => { const e = $("#pl-new"), n = e.value.trim(), p = C && C.q.p; if (!n || !p) { e.focus(); return; } act(s => { const o = s.places[k] = s.places[k] || {}; (o.add = o.add || []).push([n, p[1], p[0]]); }, true); e.value = ""; e.blur(); openSheet("places:" + k, true); toast(n + " added at the pin", true); },
     me: () => { ME.off = false; followMe(); }, here: () => { ME.off = false; ME.cam = "new"; seekMe(); if (fresh1()) toMe(); meLook(); }, fit: () => { closeSheet(); fit(G.lit); }, finder: () => { openSheet("find"); $("#c-find").focus({ preventScroll: true }); }, hit: v => { const [lon, lat] = v.split(",").map(Number); byHand(); if (document.activeElement) document.activeElement.blur(); closeSheet(); const o = otherEnd(); if (C.q.c === "radar") zoomRing([lon, lat]); else go(lon, lat, o ? bothIn([lon, lat], o) : Math.max(map.getZoom(), 14)); },
@@ -816,7 +833,7 @@
   document.addEventListener("keydown", e => { if (e.key === "Escape") { if (sheetName) closeSheet(); else if (C) DO.cancel(); else if (view) DO.toasked(); } if (e.key === "Enter" && e.target.id === "pl-new") $('[data-do="addplace"]').click(); if (e.key === "Enter" && e.target.id === "c-find") { finder(e.target.value); const b = $("#c-hits button"); if (b) b.click(); } });
   document.addEventListener("change", e => {
     const k = e.target.dataset.ch, v = e.target.dataset.v; if (e.target.id === "c-r" && C) { zoomRing(); return; } if (!k) return;
-    if (k === "area" && v) setTimeout(() => { act(s => { s.area = [v]; s.ring = null; }, true); fit(G.lit); }, 30);      // the dot moves first, then the map is worked out
+    if (k === "area") setArea(v, e.target.checked);
     if (k === "adm") act(s => { s.adm[+v] = e.target.value; }, true);
     if (k === "place") act(s => { const o = s.places[e.target.dataset.k] = s.places[e.target.dataset.k] || {}; o.off = o.off || {}; if (e.target.checked) delete o.off[v]; else o.off[v] = 1; }, true);
     if (k === "gps") { ME.auto = e.target.checked; ME.off = ME.cam = false; keepMe(ME.auto ? "1" : "0"); ME.known = true; meStart(); }
