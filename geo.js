@@ -296,5 +296,5 @@ const Geo = (() => {
     while (i < s.length) { la += n(); lo += n(); o.push([lo / 1e5, la / 1e5]); }
     return o;
   }
-  return { MILE, centre, fwd, inv, ring, fromXY, union, and, minus, tidy, area, shape, toGeo, edges, boxShape, circle, circles, nearer, cell, cells, nearest, line, lineXY, nearestOnLines, ground, geodesic, thin, near, swell, field, grow, inside, probe, bounds, below, unpack, square, get SC() { return SC; }, get BOX() { return BOX; } };
+  return { MILE, centre, fwd, inv, ring, fromXY, union, and, minus, tidy, area, shape, toGeo, edges, boxShape, circle, circles, nearer, cell, cells, nearest, line, lineXY, nearestOnLines, ground, geodesic, thin, near, swell, field, grow, slim, inside, probe, bounds, below, unpack, square, get SC() { return SC; }, get BOX() { return BOX; } };
 })();

@@ -101,27 +101,39 @@
   const none = { type: "FeatureCollection", features: [] }, F = (geometry, properties = {}) => ({ type: "Feature", properties, geometry }), FC = features => ({ type: "FeatureCollection", features });
   const small = (a, b) => ["case", ["has", "s"], a, b], Z = (...a) => ["interpolate", ["exponential", 1.5], ["zoom"], ...a], LZ = (...a) => ["interpolate", ["linear"], ["zoom"], ...a];
   /* Satellite: the city's own air photos, laid over the drawn streets and under the lines and names. The drawn map stays below, so it shows wherever a photo hasn't loaded, or can't.
-     Outside the play area the plain drawn water and land go back on top (the off layers): the photos stop at a ragged edge out there, and the light veil belongs on the drawn map.
-     Only the version on its own address has this (window.hsSat, the address of the photos): the page inside Claude may not load pictures from elsewhere. */
-  const SAT = window.hsSat || "", SKEY = "hide-seek-map.sat", NIGHT = "rgba(10,34,42,.88)", names = (w, c) => ({ "text-color": c || "#ffffff", "text-halo-color": NIGHT, "text-halo-width": w });
+     Everything beyond the play area and the water around it is cut off (the cut layers): one flat color for the sea, close to the photographed one, and one for land that isn't in play.
+     Only the version on its own address has this (window.hsSat: the address of the photos, and a line that stays inside them): the page inside Claude may not load pictures from elsewhere. */
+  const SAT = window.hsSat || null, SKEY = "hide-seek-map.sat", NIGHT = "rgba(10,34,42,.88)", names = (w, c) => ({ "text-color": c || "#ffffff", "text-halo-color": NIGHT, "text-halo-width": w });
   const PHOTO = {
     "ln-fast": names(1.5), "ln-main": names(1.5), "ln-mid": names(1.5), "ln-local": names(1.5), "ln-path": names(1.5), hoods: names(1.9, ["match", ["get", "t"], 9, "#d3f0c0", "#ffffff"]), boro: names(2.4), "stn-n": names(2.1),
-    dim: { "fill-opacity": .74 }, rail: { "line-color": "#dfe6e8" }, pz: { "fill-opacity": ["coalesce", ["get", "o"], .34] }
-  };
-  const plain = new Map(); let missed = false, asked = 0;
+    out: { "fill-opacity": 0 }, dim: { "fill-opacity": .74 }, rail: { "line-color": "#dfe6e8" }, pz: { "fill-opacity": ["coalesce", ["get", "o"], .34] }
+  }, CUT = ["cut", "cut-e", "cut-a", "cut-l"], SEA = ["#46565a", "#929c9e"], LAND2 = ["#2f3d40", "#858d8f"];      // [as it is, while a question is open]
+  const plain = new Map(); let missed = false, asked = 0, seen = false, pale = false, cover = null, city = null;
+  /* The names turn white and the rest is cut off when the first photo arrives. Without a signal that never happens, and the map stays the regular one. */
   function skin() {
-    if (!SAT || !ready) return; for (const l of ["sat", "off", "off-a", "off-l"]) map.setLayoutProperty(l, "visibility", V.sat ? "visible" : "none"); offLand();
-    for (const id in PHOTO) for (const k in PHOTO[id]) { const at = id + k; if (!plain.has(at)) plain.set(at, map.getPaintProperty(id, k)); map.setPaintProperty(id, k, V.sat ? PHOTO[id][k] : plain.get(at)); }
+    if (!SAT || !ready) return; const on = V.sat && seen; map.setLayoutProperty("sat", "visibility", V.sat ? "visible" : "none"); for (const l of CUT) map.setLayoutProperty(l, "visibility", on ? "visible" : "none"); cutOut();
+    for (const id in PHOTO) for (const k in PHOTO[id]) { const at = id + k; if (!plain.has(at)) plain.set(at, map.getPaintProperty(id, k)); map.setPaintProperty(id, k, on ? PHOTO[id][k] : plain.get(at)); }
     fade();
   }
   /* while a question lies on the map the photos pale, so its colors read like they do on the drawn map */
-  let pale = false; const fade = () => { const on = !!(view || C && !C.pin && C.q.c !== "draw"); if (!SAT || !ready || pale === on) return; pale = on; map.setPaintProperty("sat", "raster-brightness-min", on ? .46 : .08); };
-  /* the boroughs that aren't being played, worked out only when they are needed */
-  function offLand() { if (!SAT || !V.sat || !ready || G.off) return; G.off = 1; const z = Geo.minus(Geo.shape(world.areaGeo(["nyc"])), G.area); set("off", Geo.area(z) > 2e4 ? F(Geo.toGeo(z)) : none); }
+  function fade() {
+    const on = !!(view || C && !C.pin && C.q.c !== "draw"), i = on ? 1 : 0; if (!SAT || !ready || pale === on) return; pale = on;
+    map.setPaintProperty("sat", "raster-brightness-min", on ? .46 : .08); map.setPaintProperty("cut", "fill-color", SEA[i]); map.setPaintProperty("cut-e", "line-color", SEA[i]); for (const l of ["cut-a", "cut-l"]) map.setPaintProperty(l, "fill-color", LAND2[i]);
+  }
+  /* Worked out once for each play area, and only when the photos are on. With some boroughs out of play, the water goes as far as a mile and a half from the ones in play.
+     Out at sea the photos end in a ragged line, so there they fade into the flat color; along the play area itself the cut stays sharp. */
+  function cutOut() {
+    if (!SAT || !V.sat || !seen || !ready || G.cut) return; G.cut = 1;
+    cover = cover || Geo.shape({ type: "Polygon", coordinates: [SAT.edge] }); city = city || Geo.shape(world.areaGeo(["nyc"]));
+    const rest = Geo.minus(city, G.area), some = Geo.area(rest) > 2e4, slim = Geo.slim(G.area, 30), hole = some ? Geo.and(Geo.grow(slim, 2400), cover) : cover;
+    set("cut", F(beyond(Geo.toGeo(hole).coordinates))); set("cute", F(Geo.edges(hole, Geo.minus(Geo.boxShape(), Geo.grow(slim, 480))))); set("cutl", some ? F(Geo.toGeo(rest)) : none);
+  }
+  const beyond = a => { const all = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]; return { type: "MultiPolygon", coordinates: [[all, ...a.map(p => p[0])], ...a.flatMap(p => p.slice(1)).map(h => [h])] }; };      // everything outside a shape
   function setSat(on) { V.sat = on; try { localStorage.setItem(SKEY, on ? "1" : "0"); } catch { } asked = on ? Date.now() : 0; skin(); if (on && navigator.onLine === false) noSat(); }
   const noSat = () => { missed = true; if (asked && Date.now() - asked < 2e4) { asked = 0; toast("The photos need a signal. Here’s the drawn map until then."); } };
-  const again1 = () => { if (missed && V.sat && ready && !document.hidden && navigator.onLine !== false) { missed = false; map.getSource("sat").setTiles([SAT]); } };
-  if (SAT) { try { V.sat = localStorage.getItem(SKEY) === "1"; } catch { } addEventListener("online", again1); document.addEventListener("visibilitychange", again1); }
+  const retry = () => { if (missed && V.sat && ready && !document.hidden && navigator.onLine !== false) { missed = false; map.getSource("sat").setTiles([SAT.url]); } };
+  if (SAT) { try { V.sat = localStorage.getItem(SKEY) === "1"; } catch { } addEventListener("online", retry); document.addEventListener("visibilitychange", retry); }
+  const metres = m => ["interpolate", ["exponential", 2], ["zoom"], 8, m / 231.8, 16, m / .9055];      // a width on the ground at the city's latitude
   function style(p) {
     const src = (data, extra) => ({ type: "geojson", data, tolerance: .3, ...extra });
     const beside = Z(9, ["*", ["get", "o"], 1.15], 12, ["*", ["get", "o"], 2.6], 15, ["*", ["get", "o"], 5]);     // o: how many line widths to the side
@@ -142,7 +154,7 @@
       version: 8, sources: {
         around: src(p.around), land: src(p.land), green: src(p.green), cem: src(p.cem), air: src(p.air), lake: src(p.lake), sub: src(p.sub), rail: src(p.rail), hoods: src(none), boro: src(none),
         streets: src(none, { tolerance: .2 }), out: src(none), dim: src(none), lit: src(none), rim: src(none), stn: src(none), pz: src(none), pg: src(none), pa: src(none), pp: src(none), ph: src(none), pins: src(none), trail: src(none), hz: src(none), gp: src(none),
-        ...(SAT ? { off: src(none), sat: { type: "raster", tiles: [SAT], tileSize: devicePixelRatio > 1.5 ? 128 : 256, minzoom: 8, maxzoom: 20, bounds: [-74.277, 40.488, -73.69, 40.929], attribution: "Satellite view: NYC OTI" } } : {})
+        ...(SAT ? { cut: src(none), cute: src(none, { buffer: 512 }), cutl: src(none), sat: { type: "raster", tiles: [SAT.url], tileSize: devicePixelRatio > 1.5 ? 128 : 256, minzoom: 8, maxzoom: 20, bounds: [-74.277, 40.488, -73.69, 40.929], attribution: "Satellite view: NYC OTI" } } : {})
       },
       layers: [
         { id: "bg", type: "background", paint: { "background-color": WATER } },
@@ -151,13 +163,13 @@
         { id: "cem", type: "fill", source: "cem", paint: { "fill-color": "#dde6d2" } }, { id: "air", type: "fill", source: "air", paint: { "fill-color": "#e2e4e8" } },
         { id: "green", type: "fill", source: "green", paint: { "fill-color": "#c5e3b4" } }, { id: "lake", type: "fill", source: "lake", paint: { "fill-color": WATER } },
         ...streets,
-        ...(SAT ? [{ id: "sat", type: "raster", source: "sat", layout: { visibility: "none" }, paint: { "raster-fade-duration": calm ? 0 : 200, "raster-brightness-min-transition": { duration: calm ? 0 : 300 }, "raster-brightness-min": .08, "raster-contrast": .08, "raster-saturation": .16 } },
-          ...[["off", "out", WATER], ["off-a", "around", "#e9ebe4"], ["off-l", "off", LAND]].map(([id, source, c]) => ({ id, type: "fill", source, layout: { visibility: "none" }, paint: { "fill-color": c } }))] : []),      // turned on after the map is up, so slow photos never hold up the start
+        ...(SAT ? [{ id: "sat", type: "raster", source: "sat", layout: { visibility: "none" }, paint: { "raster-fade-duration": calm ? 0 : 200, "raster-brightness-min-transition": { duration: calm ? 0 : 300 }, "raster-brightness-min": .08, "raster-contrast": .08, "raster-saturation": .16 } }] : []),      // turned on after the map is up, so slow photos never hold up the start
         { id: "rail", type: "line", source: "rail", paint: { "line-color": "#8a949b", "line-width": Z(9, .6, 15, 2), "line-dasharray": [4, 1.6] } },
         { id: "sub-c", type: "line", source: "sub", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": Z(9, 1.4, 12, 3.4, 15, 6.4), "line-offset": beside, "line-opacity": .8 } },
         { id: "sub", type: "line", source: "sub", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "c"], "line-width": Z(9, .9, 12, 2, 15, 4), "line-offset": beside } },
         label("fast", [0, 6], 12.5, 12), label("main", [1], 13, LZ(13, 11.5, 17, 15)), label("mid", [2], 14, LZ(14, 11.5, 17, 14)), label("local", [3], 15, LZ(15, 11.5, 17, 14)), label("path", [4], 16, 12),
         { id: "out", type: "fill", source: "out", paint: { "fill-color": "#dfe7e8", "fill-opacity": .72 } },
+        ...(SAT ? [["cut", "cut", SEA], ["cut-e", "cute", SEA], ["cut-a", "around", LAND2], ["cut-l", "cutl", LAND2]].map(([id, source, c]) => id === "cut-e" ? { id, type: "line", source, layout: { visibility: "none", "line-join": "round" }, paint: { "line-color": c[0], "line-width": metres(900), "line-blur": metres(450) } } : { id, type: "fill", source, layout: { visibility: "none" }, paint: { "fill-color": c[0], "fill-antialias": id !== "cut" } }) : []),
         { id: "hoods", type: "symbol", source: "hoods", minzoom: 11.4, maxzoom: 15.5, layout: { "text-field": ["get", "n"], "text-font": FB, "text-size": LZ(11.4, 12, 15, 16), "text-max-width": 7, "text-padding": 6 }, paint: { "text-color": ["match", ["get", "t"], 9, "#3f7a3a", "#5a4a63"], "text-halo-color": "#ffffff", "text-halo-width": 1.8, "text-opacity": LZ(14.5, 1, 15.5, .5) } },
         { id: "dim", type: "fill", source: "dim", paint: { "fill-color": INK, "fill-opacity": .68, "fill-antialias": false } },
         { id: "rim", type: "line", source: "rim", paint: { "line-color": INK, "line-width": LZ(9, .5, 13, 1.4), "line-opacity": .55 } },
@@ -189,8 +201,7 @@
   function draw() {
     if (!ready) return;
     if (G.drawn !== G.area) {
-      const a = Geo.toGeo(G.area).coordinates, world = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
-      set("out", F({ type: "MultiPolygon", coordinates: [[world, ...a.map(p => p[0])], ...a.flatMap(p => p.slice(1)).map(h => [h])] })); set("rim", F({ type: "MultiLineString", coordinates: a.flat() })); G.drawn = G.area; offLand();
+      const a = Geo.toGeo(G.area).coordinates; set("out", F(beyond(a))); set("rim", F({ type: "MultiLineString", coordinates: a.flat() })); G.drawn = G.area; cutOut();
       const here = l => FC(l.features.filter(f => { const p = Geo.fwd(f.geometry.coordinates[0], f.geometry.coordinates[1]); return Geo.inside(G.area, p[0], p[1]); }));
       set("hoods", here(pic.hoods)); set("boro", here(pic.boro));
     }
@@ -533,6 +544,7 @@
 
   /* ---------- sheets ---------- */
   let sheetName = "", back = "", ruleTab = "match";
+  const kinds = () => Rules.CATS.filter(c => c.id !== "tent" || S.size !== "S");      // small games have no tentacles
   function openSheet(name, keep) {
     if (!keep) toast("");
     const s = $("#sheet"), body = $("#sheet-b"), y = keep ? body.scrollTop : 0, side = keep && $(".cat") ? $(".cat").scrollLeft : 0, on = document.activeElement, typed = {};
@@ -550,10 +562,9 @@
   const SHEETS = {
     ask() {
       const last = new Map(), kept = ["match", "measure", "photo"]; live().forEach((q, i) => last.set(q.c + q.k + (kept.includes(q.c) ? "" : q.r), [q, i + 1]));
-      const nav = `<nav class="chips cat" aria-label="Question types">${Rules.CATS.map(c => `<button data-do="jump" data-v="${c.id}" aria-pressed="${c.id === ruleTab}" style="${hue(c.id)}">${icon(c.id)}${c.n}</button>`).join("")}</nav>`;
-      return ["Ask a question", nav + Rules.CATS.map(c => {
+      const nav = `<nav class="chips cat" aria-label="Question types">${kinds().map(c => `<button data-do="jump" data-v="${c.id}" aria-pressed="${c.id === ruleTab}" style="${hue(c.id)}">${icon(c.id)}${c.n}</button>`).join("")}</nav>`;
+      return ["Ask a question", nav + kinds().map(c => {
         const head = `<section class="qs" id="q-${c.id}" style="${hue(c.id)}"><header>${icon(c.id)}<div><h3>${c.n}</h3><p>${esc(c.ask)}</p><small>${c.cost}. ${c.id === "photo" ? S.size === "L" ? 20 : 10 : 5} minutes to answer.</small></div></header>`;
-        if (c.id === "tent" && S.size === "S") return head + `<p class="note">Small games don’t use tentacles.</p></section>`;
         if (c.id === "photo") return head + `<ul class="snap">` + shotList().map(i => {
           const a = last.get("photo" + i.k);
           return `<li${a ? ` class="done"` : ""}><div><b>${esc(i.n)}</b><p>${esc(i.d)}</p>${a ? `<small><u>${a[1]}</u>Asked at ${clock(a[0].t)}</small>` : ""}</div><button class="mini" data-do="snap" data-v="${i.k}" aria-label="Ask for this photo: ${esc(i.n)}">${a ? "Again" : "Ask"}</button></li>`;
@@ -792,7 +803,7 @@
   Object.assign(SHEETS, {
     /* one kind of question at a time, each with its answer. Without their pin, your own side of it. */
     asked() {
-      const near = at => { const s = at && nearStn(at); return s ? "Near " + esc(s.n) : "Not set"; }, end = !nopin && H.them, cats = Rules.CATS.filter(c => c.id !== "tent" || S.size !== "S");
+      const near = at => { const s = at && nearStn(at); return s ? "Near " + esc(s.n) : "Not set"; }, end = !nopin && H.them, cats = kinds();
       const right = (q, R) => R.a ? `<i class="${good(R.a) ? "y" : ""}">${esc(Hide.word(q, R))}</i>` : R.need === "line" ? `<i class="o">Which line?</i>` : R.need === "farther" ? "<span>Too short</span>" : R.A ? `<span>${esc(mineOf(q, R.A))}</span>` : "";
       const row = (q, n, end) => `<button class="ar" data-do="see" data-v="${q.c}|${q.k}|${q.r ?? ""}"><b>${esc(n)}</b>${end}</button>`;
       const c = cats.find(c => c.id === ruleTab) || cats[0], l = c.id === "photo" ? shotList() : Rules.ITEMS[c.id].flatMap(([, l]) => l).filter(i => !i.z || i.z.includes(S.size));
@@ -953,7 +964,8 @@
       const box = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], pin = map.queryRenderedFeatures(box, { layers: ["pins"] })[0]; if (pin) { DO.show(pin.properties.id); return; }
       const f = map.queryRenderedFeatures(box, { layers: ["stn", "stn-x"] }); if (f.length && map.getZoom() > 10.5) { f.sort((a, b) => { const d = q => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); }; return d(a) - d(b); }); card = f[0].properties.key; dock(); } else if (card) { card = null; dock(); }
     });
-    map.on("error", e => { if (e && e.sourceId === "sat") noSat(); else console.warn(e && e.error && e.error.message); });
+    if (SAT) map.on("sourcedata", e => { if (!seen && e.sourceId === "sat" && e.tile && e.tile.state === "loaded") { seen = true; setTimeout(skin); } });
+    map.on("error", e => { if (e && e.sourceId === "sat" && e.error && "status" in e.error) noSat(); else console.warn(e && e.error && e.error.message); });
     new ResizeObserver(() => seat()).observe($("#dock")); let mine = false; addEventListener("pointerdown", () => { mine = true; }, { once: true, capture: true }); map.on("resize", () => { seat(true); if (!mine && ready && !C && !view) setTimeout(() => { if (!mine && !C && !view) home(); }, 60); });
     /* the slow first steps, one at a time, whenever nobody is touching anything */
     const W = G.W, jobs = [...S.adm.map(k => () => W.divs(k)), () => W.land(), inner, ...W.warm()], idle = f => window.requestIdleCallback ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 300);
