@@ -15,15 +15,15 @@
   /* ---------- the game ---------- */
   const fresh = () => ({ v: 1, round: 0, su: 0, area: ["nyc"], ring: null, size: "M", sys: ["Subway", "SIR"], adm: ["state", "county", "city", "borough"], parkMin: 1, places: {}, qs: [], out: {} });
   let S = fresh(), G = null, V = { zones: false, names: true, pins: true }, past = [];
-  const repair = o => o && o.v === 1 && Array.isArray(o.qs) && Array.isArray(o.area) ? { ...fresh(), ...o } : null;
+  const repair = o => o && o.v === 1 && Array.isArray(o.qs) && Array.isArray(o.area) ? { ...fresh(), ...o, out: {} } : null;      // out: stations crossed off by hand, in older games. Nothing can bring them back now, so they all count again
   const readLocal = () => { try { return repair(JSON.parse(localStorage.getItem(KEY))); } catch { return null; } };
   const writeLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
   /* The hider's side is private. It is kept in this browser only and never goes into the shared game. While H.on, the log in use is the hider's own: what they have told the seekers so far. */
   const HKEY = "hide-seek-map.hider.v1", blank = () => ({ v: 1, on: false, spot: null, stn: "", them: null, from: null, shore: 0, qs: [], out: {} });
-  let H = blank(); const mend = o => { if (!o || o.v !== 1 || !Array.isArray(o.qs)) return null; const h = blank(); for (const k in h) if (o[k] !== undefined) h[k] = o[k]; return h; }, book = () => H.on ? H : S;
+  let H = blank(); const mend = o => { if (!o || o.v !== 1 || !Array.isArray(o.qs)) return null; const h = blank(); for (const k in h) if (o[k] !== undefined) h[k] = o[k]; h.out = {}; return h; }, book = () => H.on ? H : S;
   const readHider = () => { try { return mend(JSON.parse(localStorage.getItem(HKEY))); } catch { return null; } }, saveH = () => { try { localStorage.setItem(HKEY, JSON.stringify(H)); } catch { } };
   /* the questions that count, in order. Two phones may each have locked an endgame zone: the later one stands. */
-  const live = () => { const l = book().qs.filter(q => !q.del), e = l.filter(q => q.c === "end").pop(); return l.filter(q => q.c !== "end" || q === e); }, crossed = k => book().out[k] > 0;
+  const live = () => { const l = book().qs.filter(q => !q.del), e = l.filter(q => q.c === "end").pop(); return l.filter(q => q.c !== "end" || q === e); };
   const endgame = () => live().find(q => q.c === "end" && !q.off);
   let push = () => { };
   const pc = v => v <= 0 ? "0" : v < .05 ? "<0.1" : v < 9.95 ? String(+v.toFixed(1)) : v < 99 ? String(Math.round(v)) : v >= 100 ? "100" : v < 99.95 ? String(+v.toFixed(1)) : ">99.9";
@@ -39,7 +39,6 @@
     if (w.H) { H = w.H; saveH(); } if (!o) { refresh(); toast("Undone"); return; }
     if (o.round !== S.round) o.round = now;
     for (const q of S.qs) { const p = o.qs.find(x => x.id === q.id); if (!p) o.qs.push({ ...q, del: true, u: now }); else if (JSON.stringify(p) !== JSON.stringify(q)) p.u = now; }
-    for (const k in S.out) if (S.out[k] !== o.out[k]) o.out[k] = o.out[k] > 0 ? now : -now;
     o.su = now; S = o; writeLocal(); push(); refresh(); toast("Undone");
   }
   /* two copies of the same game into one: newest round wins, then the newest version of each question */
@@ -47,8 +46,7 @@
     if ((a.round || 0) !== (b.round || 0)) return clone((a.round || 0) > (b.round || 0) ? a : b);
     const o = clone((b.su || 0) > (a.su || 0) ? b : a), m = new Map();
     for (const q of [...a.qs, ...b.qs]) { const p = m.get(q.id); if (!p || (q.u || 0) > (p.u || 0)) m.set(q.id, q); }
-    o.qs = clone([...m.values()].sort((x, y) => x.t - y.t || (x.id < y.id ? -1 : 1))); o.out = { ...a.out };
-    for (const k in b.out) if (Math.abs(b.out[k]) > Math.abs(o.out[k] || 0)) o.out[k] = b.out[k];
+    o.qs = clone([...m.values()].sort((x, y) => x.t - y.t || (x.id < y.id ? -1 : 1)));
     return o;
   }
 
@@ -77,8 +75,7 @@
     G.steps = steps; G.z = z; G.left = m2;
     /* a station stays possible while some part of its zone still fits every answer */
     for (const s of G.W.stations) {
-      s.ok = !crossed(s.key);
-      if (s.ok) for (const { q, c } of steps) if (!q.off && !fits(c, s)) { s.ok = false; break; }
+      s.ok = true; for (const { q, c } of steps) if (!q.off && !fits(c, s)) { s.ok = false; break; }
     }
     G.open = G.W.stations.filter(s => s.ok);
     G.lit = V.zones ? Geo.and(Geo.circles(G.open, G.zone), z) : z;
@@ -97,7 +94,7 @@
     const p = c.probe = c.probe || Geo.probe(c.z);
     v = p.inside(s.x, s.y) === (c.keep === "in") || p.near(s.x, s.y, G.zone * .99); c.memo.set(s.key, v); return v;
   }
-  function refresh() { compute(); draw(); dock(); if (sheetName && sheetName !== "shots") openSheet(sheetName, true); }
+  function refresh() { compute(); draw(); dock(); if (sheetName) openSheet(sheetName, true); }
 
   /* ---------- the map ---------- */
   const LAND = "#f6f5f0", WATER = "#b5d9ea", INK = "#0e333d", CORAL = "#e8482b", FM = ["Map Medium"], FB = ["Map Bold"];
@@ -500,7 +497,7 @@
     if (C) return; if (H.on) { const d = $("#dock"), on = document.activeElement; if (!(view && on && on.tagName === "INPUT" && d.contains(on))) hiderDock(d); return; } const d = $("#dock"), n = live().length, end = endgame(), all = end ? Geo.area(Geo.and(G.area, compiled(end).z)) : G.m2, v = all ? G.litM2 / all * 100 : 0; d.className = "";
     if (card) {
       const s = G.W.stations.find(s => s.key === card);
-      if (s) { d.innerHTML = `<header class="ch plain"><div><b>${esc(s.n)}</b><p>${s.lines.map(l => bullet(l)).join(" ")} ${crossed(s.key) ? "Ruled out by you" : s.ok ? "Still possible" : "Ruled out by the answers"}</p></div><button class="ic" data-do="uncard" aria-label="Close">${icon("x")}</button></header><div class="row"><button data-do="cross" data-v="${esc(s.key)}">${crossed(s.key) ? "Put it back" : "Rule out"}</button>${end && end.key === s.key ? `<button class="cta" data-do="unlock">Unlock the endgame</button>` : `<button class="cta" data-do="lock" data-v="${esc(s.key)}">Lock in for the endgame</button>`}</div>`; return; }
+      if (s) { d.innerHTML = `<header class="ch plain"><div><b>${esc(s.n)}</b><p>${s.lines.map(l => bullet(l)).join(" ")} ${s.ok ? "Still possible" : "Ruled out by the answers"}</p></div><button class="ic" data-do="uncard" aria-label="Close">${icon("x")}</button></header>${end && end.key === s.key ? `<button class="cta" data-do="unlock">Unlock the endgame</button>` : `<button class="cta" data-do="lock" data-v="${esc(s.key)}">Lock in for the endgame</button>`}`; return; }
       card = null;
     }
     const bad = G.left < 1 && n ? G.steps.find(s => s.m2 < 1 && s.was >= 1) : null;
@@ -514,12 +511,11 @@
     if (!keep) toast("");
     const s = $("#sheet"), body = $("#sheet-b"), y = keep ? body.scrollTop : 0, side = keep && $(".cat") ? $(".cat").scrollLeft : 0, on = document.activeElement, typed = {};
     if (keep) {
-      if (on && body.contains(on) && (on.tagName === "SELECT" || on.type === "checkbox" || on.id === "area-q")) { if (name === "setup") areaBits(); return; }
+      if (on && body.contains(on) && (on.tagName === "SELECT" || on.type === "checkbox" || on.type === "radio")) { if (name === "setup") areaBits(); return; }
       body.querySelectorAll("input[id]:not([type=checkbox]),textarea").forEach(e => { if (e.value) typed[e.id] = e.value; });
     }
     const [t, h] = SHEETS[name.split(":")[0]](name.split(":")[1]); sheetName = name; $("#sheet-t").textContent = t; body.innerHTML = h;
     for (const id in typed) { const e = document.getElementById(id); if (e) e.value = typed[id]; if (id === "code") $("#paste-q").hidden = false; if (SIFT[id]) sift(typed[id], SIFT[id]); }
-    if (name === "setup") areaBits();
     s.hidden = false; $("#veil").hidden = false; requestAnimationFrame(() => s.classList.add("up"));
     body.scrollTop = y; if ($(".cat")) { $(".cat").scrollLeft = side; spy(); } if (!keep) $("#sheet-t").focus({ preventScroll: true });
   }
@@ -532,10 +528,10 @@
       return ["Ask a question", nav + Rules.CATS.map(c => {
         const head = `<section class="qs" id="q-${c.id}" style="${hue(c.id)}"><header>${icon(c.id)}<div><h3>${c.n}</h3><p>${esc(c.ask)}</p><small>${c.cost}. ${c.id === "photo" ? S.size === "L" ? 20 : 10 : 5} minutes to answer.</small></div></header>`;
         if (c.id === "tent" && S.size === "S") return head + `<p class="note">Small games don’t use tentacles.</p></section>`;
-        if (c.id === "photo") return head + Rules.ITEMS.photo.filter(([, l]) => l[0].z.includes(S.size)).map(([g, l]) => `<h4>${esc(g)}</h4><ul class="snap">` + l.map(i => {
+        if (c.id === "photo") return head + `<ul class="snap">` + shotList().map(i => {
           const a = last.get("photo" + i.k);
           return `<li${a ? ` class="done"` : ""}><div><b>${esc(i.n)}</b><p>${esc(i.d)}</p>${a ? `<small><u>${a[1]}</u>Asked at ${clock(a[0].t)}</small>` : ""}</div><button class="mini" data-do="snap" data-v="${i.k}" aria-label="Ask for this photo: ${esc(i.n)}">${a ? "Again" : "Ask"}</button></li>`;
-        }).join("") + "</ul>").join("") + `<p class="note">${S.size === "L" ? "" : S.size === "M" ? "Large games have 4 more. Change the size in game setup. " : "Medium and large games have more. Change the size in game setup. "}Photos go in the log and never change the map. If one rules somewhere out, mark it by hand from the log.</p></section>`;
+        }).join("") + `</ul><p class="note">${S.size === "L" ? "" : S.size === "M" ? "Large games have 4 more. Change the size in game setup. " : "Medium and large games have more. Change the size in game setup. "}Photos go in the log and never change the map. If one rules somewhere out, mark it by hand from the log.</p></section>`;
         return head + Rules.ITEMS[c.id].map(([g, l]) => {
           l = l.filter(i => !i.z || i.z.includes(S.size)); if (!l.length) return "";
           return `<h4>${g}</h4><div class="grid${c.id === "radar" || c.id === "thermo" ? " three" : ""}">` + l.map(i => {
@@ -554,25 +550,25 @@
       });
       if (H.on) return ["Log", l.length ? `<ol class="log">${l.map((q, i) => { const p = q.c === "photo", d = p ? { a: (Rules.item("photo", q.k) || { n: "Photo" }).n, t: "Photo" } : Rules.describe(q, G.W, S); return `<li class="${q.off ? "off" : ""}" style="${hue(q.c)}"><i>${i + 1}</i>${p ? `<div class="main">` : `<button class="main" data-do="show" data-v="${q.id}">`}<b>${esc(d.a)}</b><span>${esc(d.t || Rules.cat(q.c).n)}</span></${p ? "div" : "button"}><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }).join("")}</ol><button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>Clear your spot and your answers?</p><div class="row"><button class="cta" data-do="again">Clear</button><button data-do="round0">Cancel</button></div></div>` : `<p class="note">Nothing yet</p>`];
       return ["Question log", (l.length ? `<ol class="log">${rows.join("")}</ol>` : `<div class="empty"><b>Nothing asked yet (・_・ヾ</b><p>Every answer lands here. You can switch one off to see what it changed, fix it, or delete it.</p><button class="cta" data-do="ask">Ask a question</button></div>`)
-        + `<h4>By hand</h4><button class="wide" data-do="byhand">Rule out an area yourself</button><p class="note">Draw its corners, or a circle around a point. For photo clues, spots you’ve searched, or anything the questions don’t cover.</p>` + (l.length ? `<button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>This clears the questions and crossed-off stations. The play area stays.</p><div class="row"><button class="cta" data-do="round2">Clear and start</button><button data-do="round0">Keep playing</button></div></div>` : "")];
+        + `<h4>By hand</h4><button class="wide" data-do="byhand">Rule out an area yourself</button><p class="note">Draw its corners, or a circle around a point. For photo clues, spots you’ve searched, or anything the questions don’t cover.</p>` + (l.length ? `<button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>This clears the questions. The play area stays.</p><div class="row"><button class="cta" data-do="round2">Clear and start</button><button data-do="round0">Keep playing</button></div></div>` : "")];
     },
     stations() {
-      const s = [...G.W.stations].sort((a, b) => a.n.localeCompare(b.n, "en", { numeric: true })), on = s.filter(x => x.ok), out = s.filter(x => !x.ok && crossed(x.key));
+      const s = [...G.W.stations].sort((a, b) => a.n.localeCompare(b.n, "en", { numeric: true })), on = s.filter(x => x.ok);
       const end = endgame(); if (end) on.splice(0, on.length, ...s.filter(x => x.key === end.key));
       const hold = x => end && end.key === x.key ? `<button class="mini cta" data-do="unlock">Unlock</button>` : `<button class="mini lock" data-do="lock" data-v="${esc(x.key)}" aria-label="Lock in ${esc(x.n)} as the endgame zone">Lock in</button>`;
-      const row = x => `<li data-n="${esc(NYC.norm(x.n + " " + x.lines.join(" ") + " " + x.sys))}"><button class="main" data-do="gostn" data-v="${esc(x.key)}"><b>${esc(x.n)}</b><span>${x.lines.map(l => bullet(l)).join(" ")}</span></button><button class="mini" data-do="cross" data-v="${esc(x.key)}">${crossed(x.key) ? "Put back" : "Rule out"}</button>${crossed(x.key) ? "" : hold(x)}</li>`;
-      return [end ? "Endgame zone" : on.length + " possible stations", end ? `<p class="note">The map is down to ${Rules.miles(G.zone / MI)} around ${esc(end.n)}. Unlock it to bring everything else back.</p>` : `<p class="note">Found their station? Lock it in, and the map shrinks to the ${Rules.miles(G.zone / MI)} around it. A station stays on this list while any part of its zone still fits every answer.</p><label class="fld">${icon("find")}<input id="stn-q" type="search" autocomplete="off" placeholder="Station or line" aria-label="Filter stations"></label><ul class="stn">${on.map(row).join("")}</ul>` + (out.length ? `<h4>Ruled out by you</h4><ul class="stn">${out.map(row).join("")}</ul>` : "")];
+      const row = x => `<li data-n="${esc(NYC.norm(x.n + " " + x.lines.join(" ") + " " + x.sys))}"><button class="main" data-do="gostn" data-v="${esc(x.key)}"><b>${esc(x.n)}</b><span>${x.lines.map(l => bullet(l)).join(" ")}</span></button>${hold(x)}</li>`;
+      return [end ? "Endgame zone" : on.length + " possible stations", end ? `<p class="note">The map is down to ${Rules.miles(G.zone / MI)} around ${esc(end.n)}. Unlock it to bring everything else back.</p>` : `<p class="note">Found their station? Lock it in, and the map shrinks to the ${Rules.miles(G.zone / MI)} around it. A station stays on this list while any part of its zone still fits every answer.</p><label class="fld">${icon("find")}<input id="stn-q" type="search" autocomplete="off" placeholder="Station or line" aria-label="Filter stations"></label><ul class="stn">${on.map(row).join("")}</ul>`];
     },
     setup() {
       const sel = (i, v) => `<label class="sel"><span>${["1st", "2nd", "3rd", "4th"][i]} division</span><select data-ch="adm" data-v="${i}" id="adm-${i}">${Object.entries(Rules.ADM).map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
       return ["Game setup", `<h4 class="t0">You are</h4><div class="opt two"><button data-do="mode" data-v="seek" aria-pressed="${!H.on}"><b>Seeking</b></button><button data-do="mode" data-v="hide" aria-pressed="${H.on}"><b>Hiding</b></button></div>
-        <h4>Play area</h4><div id="area-now" class="tags"></div><label class="fld">${icon("find")}<input id="area-q" type="search" autocomplete="off" placeholder="Type a place, like New York City" aria-label="Type a place to play in"></label><div id="area-hits" class="hits in"></div><button class="wide lite" data-do="bounds">Draw a boundary on the map</button>
+        <h4 id="area-h">Play area</h4><ul id="areas" class="one" role="radiogroup" aria-labelledby="area-h">${areaRows()}</ul><button class="wide lite" data-do="bounds">Draw a boundary on the map</button>
         <h4>Game size</h4><div class="opt">${Object.entries(SIZE).map(([k, [n, t]]) => `<button data-do="size" data-v="${k}" aria-pressed="${S.size === k}"><b>${n}</b><small>${t}</small></button>`).join("")}</div>
         <h4>Stations the hider can use</h4>${chips("sys", Object.entries(SYS), "").replace(/data-v="([^"]+)" aria-pressed="false"/g, (m, k) => `data-v="${k}" aria-pressed="${S.sys.includes(k)}"`)}
         <h4>Smallest park that counts</h4>${chips("park", [[0, "Any size"], [1, "1 acre"], [5, "5 acres"], [25, "25 acres"]], S.parkMin)}
         <h4>Administrative divisions</h4><div class="sels">${S.adm.map((v, i) => sel(i, v)).join("")}</div><p class="note">The rulebook has New York’s boroughs as the 4th division. Pick smaller ones if your group agrees.</p>
         <h4>Play as a team</h4><div class="team"><claude-share></claude-share><claude-people></claude-people></div><div class="row"><button data-do="copy">Copy game code</button><button class="lite" data-do="paste">Paste a code</button></div><div id="paste-q" class="ask2" hidden><textarea id="code" rows="3" placeholder="Paste the code here" aria-label="Game code"></textarea><button class="cta" data-do="load">Load this game</button></div><p id="sync" class="note">${esc(syncNote)}</p>
-        <h4>Start over</h4><button class="wide lite" data-do="reset">Reset everything</button><div id="reset-q" class="ask2" hidden><p>This clears the questions, the stations you ruled out and every setting on this page, for everyone sharing this game. Your hiding spot goes too. You’re back to a medium game in New York City.</p><div class="row"><button class="cta" data-do="reset2">Reset everything</button><button data-do="reset0">Keep playing</button></div></div>
+        <h4>Start over</h4><button class="wide lite" data-do="reset">Reset everything</button><div id="reset-q" class="ask2" hidden><p>This clears the questions and every setting on this page, for everyone sharing this game. Your hiding spot goes too. You’re back to a medium game in New York City.</p><div class="row"><button class="cta" data-do="reset2">Reset everything</button><button data-do="reset0">Keep playing</button></div></div>
         <h4>Where the map comes from</h4><p class="note">Streets, neighborhoods, parks and water: NYC Open Data. Stations and lines: MTA, December 2026. Consulates: the city’s 2014 register with newer addresses filled in, so a few may have moved. Other places: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Shores and borders past the city limits: US Census. Heights: Terrain Tiles (USGS). Rules go by your own map app, so check a place there if it decides the game.</p>`];
     },
     places(k) {
@@ -585,12 +581,13 @@
       return ["What the map shows", `<ul class="sws">${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
     }
   };
-  function areaBits() {
-    const n = $("#area-now"); if (!n) return;
-    n.innerHTML = S.ring ? `<span>Your boundary<button data-do="unring" aria-label="Remove your boundary">${icon("x")}</button></span>` : S.area.map(i => `<span>${esc((world.byId.get(i) || { n: "?" }).n)}${S.area.length > 1 ? `<button data-do="unarea" data-v="${esc(i)}" aria-label="Remove">${icon("x")}</button>` : ""}</span>`).join("");
-    const q = $("#area-q").value.trim(), l = world.findArea(q), have = new Set(world.unitsOf(S.area));
-    $("#area-hits").innerHTML = (q && !l.length) ? `<p class="note">${esc(`“${q}” isn’t on this map. It knows New York City: the boroughs, districts, neighborhoods and big parks.`)}</p>` : (q ? l : l.slice(0, 6)).map(a => `<div><button data-do="area" data-v="${esc(a.id)}"><b>${esc(a.n)}</b><small>${esc(a.k)}${a.sub ? ", " + esc(a.sub) : ""}</small></button>${!S.ring && !a.units.every(u => have.has(u)) ? `<button class="mini" data-do="addarea" data-v="${esc(a.id)}">Add</button>` : ""}</div>`).join("");
+  /* One play area at a time: the city, or one borough. A boundary drawn on the map, or a mix from an older game, is one more choice in the list until another is picked. */
+  const AREAS = ["nyc", "b1", "b3", "b4", "b2", "b5"], areaNow = () => !S.ring && S.area.length === 1 && AREAS.includes(S.area[0]) ? S.area[0] : "";
+  function areaRows() {
+    const now = areaNow(), l = AREAS.map(id => [id, world.byId.get(id).n, id === "nyc" ? "All five boroughs" : ""]); if (!now) l.push(["", areaName(), S.ring ? "Drawn on the map" : ""]);
+    return l.map(([id, n, t]) => `<li><label><input type="radio" name="area" data-ch="area" data-v="${id}"${id === now ? " checked" : ""}><b>${esc(n)}</b>${t ? `<small>${t}</small>` : ""}</label></li>`).join("");
   }
+  function areaBits() { const e = $("#areas"); if (!e) return; const had = e.contains(document.activeElement); e.innerHTML = areaRows(); if (had) e.querySelector(":checked").focus({ preventScroll: true }); }
   /* the category chip follows the scroll */
   let io = null;
   function spy() { if (io) io.disconnect(); io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { const id = e.target.id.slice(2); ruleTab = id; document.querySelectorAll(".cat button").forEach(b => { const on = b.dataset.v === id; b.setAttribute("aria-pressed", on); if (on) b.parentNode.scrollTo({ left: b.offsetLeft - 60, behavior: calm ? "auto" : "smooth" }); }); } }, { root: $("#sheet-b"), rootMargin: "-25% 0px -70% 0px" }); document.querySelectorAll(".qs").forEach(s => io.observe(s)); }
@@ -755,7 +752,7 @@
       return ["What did they ask?", (c.id === "thermo" ? `<div class="wh">${pinIcon("from")}<b>Start</b><span>${near(H.from)}</span>${moveBtn(H.from, "fromat", "Start")}</div><div class="wh">${pinIcon("them")}<b>End</b><span>${near(end)}</span>${moveBtn(end, "themat", "End")}</div>` : `<div class="wh">${pinIcon("them")}<b class="w">${end ? near(end) : "No pin"}</b>${moveBtn(end, "themat", "pin")}</div>`) + `<div class="tabs" role="group" aria-label="Question types">${cats.map(t => `<button data-do="tab" data-v="${t.id}" aria-pressed="${t === c}" style="${hue(t.id)}">${t.n}</button>`).join("")}</div>`
         + l.map(i => { const q = { c: c.id, k: i.k, r: i.r }; return row(q, i.r === 0 ? "Other distance" : i.n, c.id === "photo" || i.r === 0 ? "" : right(q, solve(q))); }).join("")];
     },
-    shots: () => ["Photos", `<ul class="sh">${shotList().map(p => `<li><details><summary>${esc(p.n)}${icon("go")}</summary><p>${esc(p.d)}</p></details></li>`).join("")}</ul>`],
+    shots: () => ["Photos", `<ul class="snap">${shotList().map(p => `<li><div><b>${esc(p.n)}</b><p>${esc(p.d)}</p></div></li>`).join("")}</ul>`],
     text: () => ["Copy this", `<textarea id="cp" rows="4" readonly aria-label="Your answer">${esc(copied)}</textarea>`]
   });
 
@@ -781,9 +778,8 @@
     toggle: v => act(s => { const q = s.qs.find(q => q.id === v); q.off = !q.off; q.u = Date.now(); }), drop: v => { act(s => { const q = s.qs.find(q => q.id === v); q.del = true; q.u = Date.now(); }); toast("Deleted", true); },
     edit: v => { const q = S.qs.find(q => q.id === v); if (q.c === "draw") startDraw(false, q); else compose(q.c, q.k, q.r, q); },
     round: () => { $("#round-q").hidden = false; $("#round-q").scrollIntoView({ block: "nearest" }); }, round0: () => $("#round-q").hidden = true, round2: () => { act(s => { s.round = Date.now(); s.qs = []; s.out = {}; }); closeSheet(); toast("New round. Good luck!", true); fit(G.lit); },
-    cross: v => { act(s => { s.out[v] = crossed(v) ? -Date.now() : Date.now(); }); }, gostn: v => { const s = G.W.stations.find(s => s.key === v); closeSheet(); card = v; dock(); go(s.lon, s.lat, 14.5); }, uncard: () => { card = null; dock(); },
-    area: v => { act(s => { s.area = [v]; s.ring = null; }, true); closeSheet(); fit(G.lit); }, addarea: v => { act(s => { s.area.push(v); s.ring = null; }, true); $("#area-q").value = ""; areaBits(); fit(G.lit); }, unarea: v => { act(s => { s.area = s.area.filter(a => a !== v); }, true); areaBits(); fit(G.lit); }, unring: () => { act(s => { s.ring = null; }, true); areaBits(); fit(G.lit); },
-    size: v => { act(s => { s.size = v; }, true); areaBits(); }, sys: v => { act(s => { s.sys = s.sys.includes(v) ? s.sys.filter(x => x !== v) : [...s.sys, v]; if (!s.sys.length) s.sys = [v]; }, true); areaBits(); }, park: v => { act(s => { s.parkMin = +v; }, true); areaBits(); },
+    gostn: v => { const s = G.W.stations.find(s => s.key === v); closeSheet(); card = v; dock(); go(s.lon, s.lat, 14.5); }, uncard: () => { card = null; dock(); },
+    size: v => { act(s => { s.size = v; }, true); }, sys: v => { act(s => { s.sys = s.sys.includes(v) ? s.sys.filter(x => x !== v) : [...s.sys, v]; if (!s.sys.length) s.sys = [v]; }, true); }, park: v => { act(s => { s.parkMin = +v; }, true); },
     addplace: k => { const e = $("#pl-new"), n = e.value.trim(), p = C && C.q.p; if (!n || !p) { e.focus(); return; } act(s => { const o = s.places[k] = s.places[k] || {}; (o.add = o.add || []).push([n, p[1], p[0]]); }, true); e.value = ""; e.blur(); openSheet("places:" + k, true); toast(n + " added at the pin", true); },
     me: () => { ME.off = false; followMe(); }, here: () => { ME.off = false; ME.cam = "new"; seekMe(); if (fresh1()) toMe(); meLook(); }, fit: () => { closeSheet(); fit(G.lit); }, finder: () => { openSheet("find"); $("#c-find").focus({ preventScroll: true }); }, hit: v => { const [lon, lat] = v.split(",").map(Number); byHand(); if (document.activeElement) document.activeElement.blur(); closeSheet(); const o = otherEnd(); if (C.q.c === "radar") zoomRing([lon, lat]); else go(lon, lat, o ? bothIn([lon, lat], o) : Math.max(map.getZoom(), 14)); },
     copy: async () => { const t = pack(); try { await navigator.clipboard.writeText(t); toast("Code copied. Paste it on the other phone."); } catch { $("#paste-q").hidden = false; const e = $("#code"); e.value = t; e.select(); toast("Select the code and copy it"); } },
@@ -820,6 +816,7 @@
   document.addEventListener("keydown", e => { if (e.key === "Escape") { if (sheetName) closeSheet(); else if (C) DO.cancel(); else if (view) DO.toasked(); } if (e.key === "Enter" && e.target.id === "pl-new") $('[data-do="addplace"]').click(); if (e.key === "Enter" && e.target.id === "c-find") { finder(e.target.value); const b = $("#c-hits button"); if (b) b.click(); } });
   document.addEventListener("change", e => {
     const k = e.target.dataset.ch, v = e.target.dataset.v; if (e.target.id === "c-r" && C) { zoomRing(); return; } if (!k) return;
+    if (k === "area" && v) setTimeout(() => { act(s => { s.area = [v]; s.ring = null; }, true); fit(G.lit); }, 30);      // the dot moves first, then the map is worked out
     if (k === "adm") act(s => { s.adm[+v] = e.target.value; }, true);
     if (k === "place") act(s => { const o = s.places[e.target.dataset.k] = s.places[e.target.dataset.k] || {}; o.off = o.off || {}; if (e.target.checked) delete o.off[v]; else o.off[v] = 1; }, true);
     if (k === "gps") { ME.auto = e.target.checked; ME.off = ME.cam = false; keepMe(ME.auto ? "1" : "0"); ME.known = true; meStart(); }
@@ -829,7 +826,7 @@
   let ft = 0;
   document.addEventListener("input", e => {
     const id = e.target.id, v = e.target.value;
-    if (SIFT[id]) sift(v, SIFT[id]); if (id === "area-q") areaBits();
+    if (SIFT[id]) sift(v, SIFT[id]);
     if (id === "c-r") { const r = parseFloat(v); if (r > 0 && r <= 5000) { C.q.r = r; if (C.it) $("#dock .ch p").textContent = Rules.text(C.q, C.it); follow(); settle(); } }
     if (id === "c-alt") { const f = parseFloat(v); C.typed = v !== ""; if (Number.isFinite(f)) { C.q.alt = f * .3048; settle(); } }
     if (view && /^v-/.test(id)) { const f = v === "" ? NaN : parseFloat(v), ok = Number.isFinite(f) && f >= 0, q = view.q; if (id === "v-r") { if (ok && f > 0) q.r = f; } else if (id === "v-me") q.mine = ok ? f * .3048 : undefined; else if (q.k === "alt") q.alt = ok ? f * .3048 : undefined; else q.dist = ok ? f * MI : undefined; fillView(); return; }
@@ -845,7 +842,7 @@
   function icon(n) {
     const P = {
       x: "M6 6l12 12M18 6L6 18", find: "M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.5 15.5L20 20", undo: "M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3", pen: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3", bin: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13", back: "M15 5l-7 7 7 7", eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.8a2.8 2.8 0 100-5.6 2.8 2.8 0 000 5.6z", eyeoff: "M4 4l16 16M9.5 6a9 9 0 0112 6 13 13 0 01-2.6 3.5M6 8a13 13 0 00-3.5 4s3.500 6.500 9.500 6.500a9 9 0 004-1",
-      gps: "M12 3v3M12 18v3M3 12h3M18 12h3M12 17a5 5 0 100-10 5 5 0 000 10z", layers: "M12 4l9 5-9 5-9-5zM4 13.500l8 4.500 8-4.500", go: "M9 5l7 7-7 7",
+      gps: "M12 3v3M12 18v3M3 12h3M18 12h3M12 17a5 5 0 100-10 5 5 0 000 10z", layers: "M12 4l9 5-9 5-9-5zM4 13.500l8 4.500 8-4.500",
       match: "M9 17a5.500 5.500 0 100-11 5.500 5.500 0 000 11zM15 18a5.500 5.500 0 100-11 5.500 5.500 0 000 11z", measure: "M3 9h18v7H3zM7 9v3M11 9v4M15 9v3M19 9v4", thermo: "M10 14V5a2 2 0 114 0v9a4 4 0 11-4 0zM12 9v8", radar: "M12 19v-6M8.500 15a5 5 0 117 0M5.500 17.500a9 9 0 1113 0", photo: "M4 8h3.5l1.500-3h6l1.500 3H20v11H4zM12 16.500a3.300 3.300 0 100-6.600 3.300 3.300 0 000 6.600z", tent: "M12 5v5M12 10c0 5-7 3-7 9M12 10c0 5 7 3 7 9M12 10v9"
     };
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;

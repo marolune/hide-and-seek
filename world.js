@@ -1,5 +1,5 @@
 /* world.js: what is on the ground in New York City.
-   NYC.load() reads the data files, NYC.catalog lists the places you can pick as a play area, and NYC.world(...) answers
+   NYC.load() reads the data files, NYC.byId holds the play areas (the city, the boroughs, and smaller ones that older games may use), and NYC.world(...) answers
    "which museums, stations, borders... count" for the chosen play area. All positions come out as metres (x,y) from Geo. */
 "use strict";
 const NYC = (() => {
@@ -7,7 +7,7 @@ const NYC = (() => {
   const BORO = ["", "Manhattan", "The Bronx", "Brooklyn", "Queens", "Staten Island"];
   const COUNTY = ["", "New York County", "Bronx County", "Kings County", "Queens County", "Richmond County"];
   const RAIL = new Set(["Subway", "SIR", "LIRR", "Metro-North", "PATH", "AirTrain"]);
-  let T, base, game, streets, units, catalog = [], byId = new Map();
+  let T, base, game, streets, units, byId = new Map();
 
   /* data/x.json, or a <script id="d-x"> in a single-file copy of the page */
   async function read(name, tick) {
@@ -24,13 +24,13 @@ const NYC = (() => {
     [T, base, game] = await Promise.all([read("areas", tick), read("base", tick), read("game", tick)]);
     units = T.objects.nta.geometries;
     const u = f => units.reduce((a, g, i) => (g.properties.t < 10 && f(g.properties) && a.push(i), a), []);
-    const add = (id, n, k, sub, list, alt) => { const o = { id, n, k, sub, units: list, alt: alt || "" }; catalog.push(o); byId.set(id, o); };
-    add("nyc", "New York City", "City", "All five boroughs", u(() => true), "nyc big apple 5 five boroughs");
-    [1, 3, 4, 2, 5].forEach(b => add("b" + b, BORO[b], "Borough", "New York City", u(p => p.b === b), COUNTY[b]));
-    const cd = (id, n, sub, c, alt) => add(id, n, "Area", sub, u(p => c.includes(p.c)), alt);
-    cd("lower", "Lower Manhattan", "Below about 14th St", ["MN01", "MN02", "MN03"], "downtown manhattan");
-    cd("midtown", "Midtown Manhattan", "About 14th to 59th St", ["MN04", "MN05", "MN06"], "");
-    cd("upper", "Upper Manhattan", "Above about 59th St", ["MN07", "MN08", "MN09", "MN10", "MN11", "MN12", "MN64"], "uptown harlem");
+    const add = (id, n, k, sub, list) => { byId.set(id, { id, n, k, sub, units: list }); };
+    add("nyc", "New York City", "City", "All five boroughs", u(() => true));
+    [1, 3, 4, 2, 5].forEach(b => add("b" + b, BORO[b], "Borough", "New York City", u(p => p.b === b)));
+    const cd = (id, n, sub, c) => add(id, n, "Area", sub, u(p => c.includes(p.c)));
+    cd("lower", "Lower Manhattan", "Below about 14th St", ["MN01", "MN02", "MN03"]);
+    cd("midtown", "Midtown Manhattan", "About 14th to 59th St", ["MN04", "MN05", "MN06"]);
+    cd("upper", "Upper Manhattan", "Above about 59th St", ["MN07", "MN08", "MN09", "MN10", "MN11", "MN12", "MN64"]);
     const seen = new Map();
     units.forEach((g, i) => { const p = g.properties; if (p.t < 10) (seen.get(p.c) || seen.set(p.c, { p, l: [] }).get(p.c)).l.push(i); });
     [...seen].sort().forEach(([c, { p, l }]) => { if (l.length > 1) add("c" + c, p.cn, "District", BORO[p.b], l); });
@@ -44,18 +44,6 @@ const NYC = (() => {
   const areaGeo = ids => merge(unitsOf(ids));
 
   const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['’.]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-  function findArea(text) {
-    const q = norm(text).split(" ").filter(w => w && !["the", "of", "ny", "city", "new", "york", "nyc"].includes(w) || norm(text).length < 9 && w);
-    const whole = norm(text), rank = { City: 0, Borough: 1, Area: 2, Neighborhood: 3, District: 4 };
-    if (!whole) return catalog.slice(0, 9);
-    if (/^(new york( city)?( ny| usa)?|nyc|ny)$/.test(whole)) return [byId.get("nyc"), ...catalog.slice(1, 6)];
-    const out = [];
-    for (const c of catalog) {
-      const words = norm(c.n + " " + c.alt).split(" ");
-      if (q.length && q.every(w => words.some(x => x.startsWith(w)))) out.push([norm(c.n) === whole ? -9 : norm(c.n).startsWith(whole) ? -4 : 0, rank[c.k] ?? 5, c]);
-    }
-    return out.sort((a, b) => a[0] + a[1] - b[0] - b[1] || a[2].n.length - b[2].n.length).slice(0, 14).map(o => o[2]);
-  }
 
   /* ---- map picture ---- */
   const lls = s => Geo.unpack(s);
@@ -302,5 +290,5 @@ const NYC = (() => {
     };
     return W;
   }
-  return { load, loadStreets, areaGeo, findArea, picture, streetPicture, world, CENTRE, get catalog() { return catalog; }, byId, unitsOf, norm, home: [[-74.27, 40.49], [-73.68, 40.92]], limit: [[-75.0, 40.08], [-73.0, 41.45]] };
+  return { load, loadStreets, areaGeo, picture, streetPicture, world, CENTRE, byId, norm, home: [[-74.27, 40.49], [-73.68, 40.92]], limit: [[-75.0, 40.08], [-73.0, 41.45]] };
 })();
