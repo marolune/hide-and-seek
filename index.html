@@ -166,6 +166,7 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;oversc
 <div id="edge" aria-hidden="true"></div>
 <script>
 window.hsGPS = 1;      // this address may ask for the phone's location
+window.hsSat = "https://tiles.arcgis.com/tiles/yG5s3afENB5iO9fj/arcgis/rest/services/NYC_Orthos_2024/MapServer/tile/{z}/{y}/{x}";      // and show the city's air photos (NYC OTI, 2024, CC BY 4.0)
 /* opened from its icon? and did iOS leave a strip below the page? */
 {
   const R = document.documentElement, edge = document.getElementById("edge"); if (navigator.standalone === true || matchMedia("(display-mode:standalone)").matches) R.dataset.app = "";

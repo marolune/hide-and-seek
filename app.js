@@ -14,7 +14,7 @@
 
   /* ---------- the game ---------- */
   const fresh = () => ({ v: 1, round: 0, su: 0, area: ["nyc"], ring: null, size: "M", sys: ["Subway", "SIR"], adm: ["state", "county", "city", "borough"], parkMin: 1, places: {}, qs: [], out: {} });
-  let S = fresh(), G = null, V = { zones: false, names: true, pins: true }, past = [];
+  let S = fresh(), G = null, V = { zones: false, names: true, pins: true, sat: false }, past = [];
   const repair = o => o && o.v === 1 && Array.isArray(o.qs) && Array.isArray(o.area) ? { ...fresh(), ...o, out: {} } : null;      // out: stations crossed off by hand, in older games. Nothing can bring them back now, so they all count again
   const readLocal = () => { try { return repair(JSON.parse(localStorage.getItem(KEY))); } catch { return null; } };
   const writeLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
@@ -100,6 +100,28 @@
   const LAND = "#f6f5f0", WATER = "#b5d9ea", INK = "#0e333d", CORAL = "#e8482b", FM = ["Map Medium"], FB = ["Map Bold"];
   const none = { type: "FeatureCollection", features: [] }, F = (geometry, properties = {}) => ({ type: "Feature", properties, geometry }), FC = features => ({ type: "FeatureCollection", features });
   const small = (a, b) => ["case", ["has", "s"], a, b], Z = (...a) => ["interpolate", ["exponential", 1.5], ["zoom"], ...a], LZ = (...a) => ["interpolate", ["linear"], ["zoom"], ...a];
+  /* Satellite: the city's own air photos, laid over the drawn streets and under the lines and names. The drawn map stays below, so it shows wherever a photo hasn't loaded, or can't.
+     Outside the play area the plain drawn water and land go back on top (the off layers): the photos stop at a ragged edge out there, and the light veil belongs on the drawn map.
+     Only the version on its own address has this (window.hsSat, the address of the photos): the page inside Claude may not load pictures from elsewhere. */
+  const SAT = window.hsSat || "", SKEY = "hide-seek-map.sat", NIGHT = "rgba(10,34,42,.88)", names = (w, c) => ({ "text-color": c || "#ffffff", "text-halo-color": NIGHT, "text-halo-width": w });
+  const PHOTO = {
+    "ln-fast": names(1.5), "ln-main": names(1.5), "ln-mid": names(1.5), "ln-local": names(1.5), "ln-path": names(1.5), hoods: names(1.9, ["match", ["get", "t"], 9, "#d3f0c0", "#ffffff"]), boro: names(2.4), "stn-n": names(2.1),
+    dim: { "fill-opacity": .74 }, rail: { "line-color": "#dfe6e8" }, pz: { "fill-opacity": ["coalesce", ["get", "o"], .34] }
+  };
+  const plain = new Map(); let missed = false, asked = 0;
+  function skin() {
+    if (!SAT || !ready) return; for (const l of ["sat", "off", "off-a", "off-l"]) map.setLayoutProperty(l, "visibility", V.sat ? "visible" : "none"); offLand();
+    for (const id in PHOTO) for (const k in PHOTO[id]) { const at = id + k; if (!plain.has(at)) plain.set(at, map.getPaintProperty(id, k)); map.setPaintProperty(id, k, V.sat ? PHOTO[id][k] : plain.get(at)); }
+    fade();
+  }
+  /* while a question lies on the map the photos pale, so its colors read like they do on the drawn map */
+  let pale = false; const fade = () => { const on = !!(view || C && !C.pin && C.q.c !== "draw"); if (!SAT || !ready || pale === on) return; pale = on; map.setPaintProperty("sat", "raster-brightness-min", on ? .46 : .08); };
+  /* the boroughs that aren't being played, worked out only when they are needed */
+  function offLand() { if (!SAT || !V.sat || !ready || G.off) return; G.off = 1; const z = Geo.minus(Geo.shape(world.areaGeo(["nyc"])), G.area); set("off", Geo.area(z) > 2e4 ? F(Geo.toGeo(z)) : none); }
+  function setSat(on) { V.sat = on; try { localStorage.setItem(SKEY, on ? "1" : "0"); } catch { } asked = on ? Date.now() : 0; skin(); if (on && navigator.onLine === false) noSat(); }
+  const noSat = () => { missed = true; if (asked && Date.now() - asked < 2e4) { asked = 0; toast("The photos need a signal. Here’s the drawn map until then."); } };
+  const again1 = () => { if (missed && V.sat && ready && !document.hidden && navigator.onLine !== false) { missed = false; map.getSource("sat").setTiles([SAT]); } };
+  if (SAT) { try { V.sat = localStorage.getItem(SKEY) === "1"; } catch { } addEventListener("online", again1); document.addEventListener("visibilitychange", again1); }
   function style(p) {
     const src = (data, extra) => ({ type: "geojson", data, tolerance: .3, ...extra });
     const beside = Z(9, ["*", ["get", "o"], 1.15], 12, ["*", ["get", "o"], 2.6], 15, ["*", ["get", "o"], 5]);     // o: how many line widths to the side
@@ -119,7 +141,8 @@
     return {
       version: 8, sources: {
         around: src(p.around), land: src(p.land), green: src(p.green), cem: src(p.cem), air: src(p.air), lake: src(p.lake), sub: src(p.sub), rail: src(p.rail), hoods: src(none), boro: src(none),
-        streets: src(none, { tolerance: .2 }), out: src(none), dim: src(none), lit: src(none), rim: src(none), stn: src(none), pz: src(none), pg: src(none), pa: src(none), pp: src(none), ph: src(none), pins: src(none), trail: src(none), hz: src(none), gp: src(none)
+        streets: src(none, { tolerance: .2 }), out: src(none), dim: src(none), lit: src(none), rim: src(none), stn: src(none), pz: src(none), pg: src(none), pa: src(none), pp: src(none), ph: src(none), pins: src(none), trail: src(none), hz: src(none), gp: src(none),
+        ...(SAT ? { off: src(none), sat: { type: "raster", tiles: [SAT], tileSize: devicePixelRatio > 1.5 ? 128 : 256, minzoom: 8, maxzoom: 20, bounds: [-74.277, 40.488, -73.69, 40.929], attribution: "Satellite view: NYC OTI" } } : {})
       },
       layers: [
         { id: "bg", type: "background", paint: { "background-color": WATER } },
@@ -128,6 +151,8 @@
         { id: "cem", type: "fill", source: "cem", paint: { "fill-color": "#dde6d2" } }, { id: "air", type: "fill", source: "air", paint: { "fill-color": "#e2e4e8" } },
         { id: "green", type: "fill", source: "green", paint: { "fill-color": "#c5e3b4" } }, { id: "lake", type: "fill", source: "lake", paint: { "fill-color": WATER } },
         ...streets,
+        ...(SAT ? [{ id: "sat", type: "raster", source: "sat", layout: { visibility: "none" }, paint: { "raster-fade-duration": calm ? 0 : 200, "raster-brightness-min-transition": { duration: calm ? 0 : 300 }, "raster-brightness-min": .08, "raster-contrast": .08, "raster-saturation": .16 } },
+          ...[["off", "out", WATER], ["off-a", "around", "#e9ebe4"], ["off-l", "off", LAND]].map(([id, source, c]) => ({ id, type: "fill", source, layout: { visibility: "none" }, paint: { "fill-color": c } }))] : []),      // turned on after the map is up, so slow photos never hold up the start
         { id: "rail", type: "line", source: "rail", paint: { "line-color": "#8a949b", "line-width": Z(9, .6, 15, 2), "line-dasharray": [4, 1.6] } },
         { id: "sub-c", type: "line", source: "sub", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": Z(9, 1.4, 12, 3.4, 15, 6.4), "line-offset": beside, "line-opacity": .8 } },
         { id: "sub", type: "line", source: "sub", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "c"], "line-width": Z(9, .9, 12, 2, 15, 4), "line-offset": beside } },
@@ -165,7 +190,7 @@
     if (!ready) return;
     if (G.drawn !== G.area) {
       const a = Geo.toGeo(G.area).coordinates, world = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
-      set("out", F({ type: "MultiPolygon", coordinates: [[world, ...a.map(p => p[0])], ...a.flatMap(p => p.slice(1)).map(h => [h])] })); set("rim", F({ type: "MultiLineString", coordinates: a.flat() })); G.drawn = G.area;
+      set("out", F({ type: "MultiPolygon", coordinates: [[world, ...a.map(p => p[0])], ...a.flatMap(p => p.slice(1)).map(h => [h])] })); set("rim", F({ type: "MultiLineString", coordinates: a.flat() })); G.drawn = G.area; offLand();
       const here = l => FC(l.features.filter(f => { const p = Geo.fwd(f.geometry.coordinates[0], f.geometry.coordinates[1]); return Geo.inside(G.area, p[0], p[1]); }));
       set("hoods", here(pic.hoods)); set("boro", here(pic.boro));
     }
@@ -308,7 +333,7 @@
     for (const s of ["pz", "pg", "pa", "pp", "ph"]) set(s, none); for (const e of document.querySelectorAll("#ov path")) e.setAttribute("d", "");
   }
 
-  function panel() {
+  function panel() { fade();
     if (C.pin) { pinPanel($("#dock")); if (ready && spot) { seat(); follow(); } return; }
     const { q, it } = C, cat = q.c === "draw" ? { n: C.bound ? "Play area" : "Mark by hand" } : Rules.cat(q.c), dk = $("#dock"); let h = "";
     const head = (t, sub) => `<header class="ch" style="${hue(q.c)}"><div><b>${esc(t)}</b><p>${esc(sub)}</p></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header>`;
@@ -492,6 +517,7 @@
   const sq = m => { const v = m / MI / MI; return v < 10 ? v.toFixed(v < 1 ? 2 : 1) : Math.round(v).toLocaleString("en-US"); };
   let card = null;
   function dock() {
+    fade();
     const hs = H.on && G.W.stations.find(s => s.key === H.stn); document.body.classList.toggle("hiding", H.on);
     $("#area-n").textContent = H.on ? "Hiding" : areaName(); $("#area-s").textContent = hs ? hs.n : SIZE[S.size][0] + " game";
     if (C) return; if (H.on) { const d = $("#dock"), on = document.activeElement; if (!(view && on && on.tagName === "INPUT" && d.contains(on))) hiderDock(d); return; } const d = $("#dock"), n = live().length, end = endgame(), all = end ? Geo.area(Geo.and(G.area, compiled(end).z)) : G.m2, v = all ? G.litM2 / all * 100 : 0; d.className = "";
@@ -570,7 +596,7 @@
         <h4>Play as a team</h4><div class="team"><claude-share></claude-share><claude-people></claude-people></div><div class="row"><button data-do="copy">Copy game code</button><button class="lite" data-do="paste">Paste a code</button></div><div id="paste-q" class="ask2" hidden><textarea id="code" rows="3" placeholder="Paste the code here" aria-label="Game code"></textarea><button class="cta" data-do="load">Load this game</button></div><p id="sync" class="note">${esc(syncNote)}</p>
         <h4>Appearance</h4><div class="opt mid">${[["", "System"], ["light", "Light"], ["dark", "Dark"]].map(([k, n]) => `<button data-do="look" data-v="${k}" aria-pressed="${look() === k}"><b>${n}</b></button>`).join("")}</div>
         <h4>Start over</h4><button class="wide lite" data-do="reset">Reset everything</button><div id="reset-q" class="ask2" hidden><p>This clears the questions and every game setting, for everyone sharing this game. Your hiding spot goes too. You’re back to a medium game in New York City.</p><div class="row"><button class="cta" data-do="reset2">Reset everything</button><button data-do="reset0">Keep playing</button></div></div>
-        <h4>Where the map comes from</h4><p class="note">Streets, neighborhoods, parks and water: NYC Open Data. Stations and lines: MTA, December 2026. Consulates: the city’s 2014 register with newer addresses filled in, so a few may have moved. Other places: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Shores and borders past the city limits: US Census. Heights: Terrain Tiles (USGS). Rules go by your own map app, so check a place there if it decides the game.</p>`];
+        <h4>Where the map comes from</h4><p class="note">Streets, neighborhoods, parks and water: NYC Open Data. Stations and lines: MTA, December 2026. Consulates: the city’s 2014 register with newer addresses filled in, so a few may have moved. Other places: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Shores and borders past the city limits: US Census. Heights: Terrain Tiles (USGS). ${SAT ? "Satellite view: NYC Office of Technology and Innovation. " : ""}Rules go by your own map app, so check a place there if it decides the game.</p>`];
     },
     places(k) {
       const l = [...G.W.pois(k, !!C && C.q.c === "measure")].filter(p => !p.small).sort((a, b) => a.n.localeCompare(b.n, "en", { numeric: true }));
@@ -579,7 +605,7 @@
     find: () => ["Move the pin to", `<label class="fld">${icon("find")}<input id="c-find" type="search" autocomplete="off" autocorrect="off" enterkeyhint="search" placeholder="Station, place or corner" aria-label="Find a station, place or street corner"></label><div id="c-hits" class="hits in"></div><p class="note">Corners work too, like “Broadway & W 72 St”, and so do coordinates copied from your map app.</p>`],
     layers() {
       const t = (k, n, s) => `<li><label class="sw"><span><b>${n}</b><small>${s}</small></span><input type="checkbox" role="switch" data-ch="layer" data-v="${k}"${V[k] ? " checked" : ""}></label></li>`;
-      return ["What the map shows", `<ul class="sws">${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
+      return ["What the map shows", `<ul class="sws">${SAT ? t("sat", "Satellite", "Photos from March 2024. Needs a signal.") : ""}${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
     }
   };
   /* The play area: the whole city, or any of its boroughs. While the city is ticked its boroughs are ticked and locked with it. Untick it and they come loose, all still on, ready for one to be dropped.
@@ -793,7 +819,7 @@
     lock: v => { const s = G.W.stations.find(s => s.key === v), now = Date.now(); if (!s) return; closeSheet(); card = null; act(o => { for (const q of o.qs) if (q.c === "end" && !q.del) { q.del = true; q.u = now; } o.qs.push({ id: now.toString(36) + "e", c: "end", k: "end", key: s.key, n: s.n, p: [s.lon, s.lat], a: "yes", t: now, u: now }); }); toast(s.n + " is the endgame zone", true); fit(compiled(endgame()).z, 16); },
     unlock: () => { closeSheet(); card = null; act(o => { for (const q of o.qs) if (q.c === "end" && !q.del) { q.del = true; q.u = Date.now(); } }); toast("Endgame zone unlocked", true); fit(G.lit); },
     reset: () => { $("#reset-q").hidden = false; $("#reset-q").scrollIntoView({ block: "nearest" }); }, reset0: () => { $("#reset-q").hidden = true; },
-    reset2: () => { V = { zones: false, names: true, pins: true }; for (const l of ["hoods", "boro"]) map.setLayoutProperty(l, "visibility", "visible"); card = null; const was = H; act(s => { Object.assign(s, fresh(), { round: Date.now() }); }, true); H = blank(); saveH(); past[past.length - 1] = JSON.stringify({ S: JSON.parse(past[past.length - 1]).S, H: was }); refresh(); closeSheet(); toast("Everything’s back to the start", true); fit(G.lit); },
+    reset2: () => { V = { zones: false, names: true, pins: true, sat: V.sat }; for (const l of ["hoods", "boro"]) map.setLayoutProperty(l, "visibility", "visible"); card = null; const was = H; act(s => { Object.assign(s, fresh(), { round: Date.now() }); }, true); H = blank(); saveH(); past[past.length - 1] = JSON.stringify({ S: JSON.parse(past[past.length - 1]).S, H: was }); refresh(); closeSheet(); toast("Everything’s back to the start", true); fit(G.lit); },
     bound: () => { const r = C.ring; endCompose(); act(s => { s.ring = r; s.area = ["nyc"]; }, true); fit(G.lit); },
     places: v => { back = "places"; openSheet("places:" + v); }, show: v => { const q = book().qs.find(q => q.id === v); closeSheet(); const c = q.k === "line" ? Rules.compile(q, G.W, S) : compiled(q); if (c.z.length && q.a !== "null") { set("pz", F(Geo.toGeo(Geo.and(c.z, G.area)), { c: COL[q.c] })); fit(Geo.and(c.z, G.area).length ? Geo.and(c.z, G.area) : c.z); setTimeout(() => { if (!C) set("pz", none); }, 4000); } },
     toggle: v => act(s => { const q = s.qs.find(q => q.id === v); q.off = !q.off; q.u = Date.now(); }), drop: v => { act(s => { const q = s.qs.find(q => q.id === v); q.del = true; q.u = Date.now(); }); toast("Deleted", true); },
@@ -841,6 +867,7 @@
     if (k === "adm") act(s => { s.adm[+v] = e.target.value; }, true);
     if (k === "place") act(s => { const o = s.places[e.target.dataset.k] = s.places[e.target.dataset.k] || {}; o.off = o.off || {}; if (e.target.checked) delete o.off[v]; else o.off[v] = 1; }, true);
     if (k === "gps") { ME.auto = e.target.checked; ME.off = ME.cam = false; keepMe(ME.auto ? "1" : "0"); ME.known = true; meStart(); }
+    if (k === "layer" && v === "sat") { setSat(e.target.checked); return; }
     if (k === "layer") { V[v] = e.target.checked; if (v === "names") for (const l of ["hoods", "boro"]) map.setLayoutProperty(l, "visibility", V.names ? "visible" : "none"); compute(); draw(); dock(); }
   });
   const SIFT = { "stn-q": ".stn li", "pl-q": ".pl li" }, sift = (q, sel) => { const w = NYC.norm(q).split(" ").filter(Boolean); document.querySelectorAll(sel).forEach(li => { const t = li.dataset.n.split(" "); li.hidden = !w.every(a => t.some(b => b.startsWith(a))); }); };
@@ -911,7 +938,7 @@
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "© OpenStreetMap contributors, NYC Open Data, MTA" }), "top-left");
     window.hsmap = map;
     map.on("load", () => {
-      ready = true; draw(); if (!C) home(); meStart(); document.body.classList.add("ready"); if ("app" in document.documentElement.dataset && innerHeight > innerWidth && $("#edge").offsetHeight > 20) setTimeout(() => toast("Blurry at the top? Delete this icon and add it again from Safari."), 900); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
+      ready = true; draw(); skin(); if (!C) home(); meStart(); document.body.classList.add("ready"); if ("app" in document.documentElement.dataset && innerHeight > innerWidth && $("#edge").offsetHeight > 20) setTimeout(() => toast("Blurry at the top? Delete this icon and add it again from Safari."), 900); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
       const at = document.querySelector(".maplibregl-ctrl-attrib"); if (at) at.classList.remove("maplibregl-compact-show"), at.removeAttribute("open");
       NYC.loadStreets().then(() => { map.getSource("streets").setData(NYC.streetPicture()); G.streets = 1; if (H.on || S.qs.some(q => q.k === "street")) refresh(); if (C && C.q.k === "street") { follow(); settle(0); } }).catch(() => toast("Street names didn’t load. Everything else works."));
     });
@@ -926,7 +953,7 @@
       const box = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], pin = map.queryRenderedFeatures(box, { layers: ["pins"] })[0]; if (pin) { DO.show(pin.properties.id); return; }
       const f = map.queryRenderedFeatures(box, { layers: ["stn", "stn-x"] }); if (f.length && map.getZoom() > 10.5) { f.sort((a, b) => { const d = q => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); }; return d(a) - d(b); }); card = f[0].properties.key; dock(); } else if (card) { card = null; dock(); }
     });
-    map.on("error", e => console.warn(e && e.error && e.error.message));
+    map.on("error", e => { if (e && e.sourceId === "sat") noSat(); else console.warn(e && e.error && e.error.message); });
     new ResizeObserver(() => seat()).observe($("#dock")); let mine = false; addEventListener("pointerdown", () => { mine = true; }, { once: true, capture: true }); map.on("resize", () => { seat(true); if (!mine && ready && !C && !view) setTimeout(() => { if (!mine && !C && !view) home(); }, 60); });
     /* the slow first steps, one at a time, whenever nobody is touching anything */
     const W = G.W, jobs = [...S.adm.map(k => () => W.divs(k)), () => W.land(), inner, ...W.warm()], idle = f => window.requestIdleCallback ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 300);
