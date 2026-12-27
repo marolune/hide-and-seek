@@ -767,7 +767,8 @@
   const cap = t => t[0].toUpperCase() + t.slice(1), moveBtn = (at, act, t) => `<button class="mini${at ? "" : " cta"}" data-do="${act}" aria-label="${at ? "Move" : "Set"} the ${t.toLowerCase()}">${at ? "Move" : "Set"}</button>`;
   /* the parts that change while a number is being typed */
   function fillView() {
-    const { q } = view, R = view.R = solve(q), w = $("#v-word"); if (!w) return; const t = R.a ? Hide.word(q, R) : "?"; w.textContent = t; w.className = (R.a && good(R.a) ? "y" : "") + (t.length > 14 ? " s" : t.length > 8 ? " m" : ""); w.parentNode.classList.toggle("l", t.length > 14);
+    const { q, it } = view, R = view.R = solve(q), w = $("#v-word"); if (!w) return; const t = R.a ? Hide.tell(q, R, it, S) : "?", line = R.a && R.a !== "null" && q.c !== "tent", big = t.length > 14;
+    w.textContent = t; w.className = (R.a && good(R.a) ? "y" : "") + (line ? " t" : big ? " s" : t.length > 8 ? " m" : ""); w.parentNode.classList.toggle("l", line || big);
     for (const e of [$("#v-go"), $('[data-do="copyans"]')]) e.disabled = !R.a; weigh();
   }
   /* the answer the way the log keeps it */

@@ -29,17 +29,28 @@ const Hide = (() => {
     if (!them) return { need: "them", A }; const B = look(them); return { a: A.d <= B.d ? "yes" : "no", A, B };
   }
 
-  /* the answer in a word, and as a message to send */
-  const WORD = { match: ["Yes", "No"], measure: ["Closer", "Further"], thermo: ["Hotter", "Colder"], radar: ["Yes", "No"] };
+  /* the answer in a word for the list, in a short sentence once it is opened, and as a message to send */
+  const WORD = { match: ["Yes", "No"], measure: ["Closer", "Further"], thermo: ["Hotter", "Colder"], radar: ["Hit", "Miss"] };
   const word = (q, R) => R.a === "null" ? "Null" : q.c === "tent" ? (R.a === "none" ? "Not in reach" : q.k === "metro" ? R.at.n + " line" : R.at.n) : WORD[q.c][R.a === "yes" ? 0 : 1];
+  /* The sentence says who: "you" is the hider and "them" the seekers, like the two lines under it. A tentacle's answer is a name, which is clear by itself. */
+  const NOUN = { airport: "airport", consulate: "consulate", street: "street" };
+  function tell(q, R, it, S) {
+    const y = R.a === "yes"; if (R.a === "null" || q.c === "tent") return word(q, R);
+    if (q.c === "measure") return `You’re ${y ? "closer" : "further"} than them`;
+    if (q.c === "radar") return `It was a ${y ? "hit" : "miss"}`;
+    if (q.c === "thermo") return `They got ${y ? "hotter" : "colder"}`;
+    if (q.k === "line") return y ? `Yes, the ${Rules.lineName(q.line)} stops at your station` : `No, the ${Rules.lineName(q.line)} doesn’t stop at your station`;
+    if (q.k === "name") return y ? "Yes, the names are the same length" : "No, the names aren’t the same length";
+    const n = it.adm ? Rules.ADM[S.adm[it.adm - 1]].toLowerCase() : NOUN[q.k] || it.w; return y ? `Yes, it’s the same ${n}` : `No, it’s a different ${n}`;
+  }
   function say(q, R, it) {
     const y = R.a === "yes", r = q.r ? Rules.miles(q.r) : "";
     if (R.a === "null") return "Null.";
     if (q.c === "match") return q.k === "line" ? (y ? `Yes, the ${Rules.lineName(q.line)} stops at my station.` : `No, the ${Rules.lineName(q.line)} doesn’t stop at my station.`) : y ? `Yes, same ${it.w}.` : `No, different ${it.w}.`;
-    if (q.c === "measure") return `${y ? "Closer to" : "Further from"} ${Rules.an(it.w)} than you.`;
-    if (q.c === "thermo") return y ? "Hotter." : "Colder.";
-    if (q.c === "radar") return y ? `Yes, I’m within ${r} of you.` : `No, I’m not within ${r} of you.`;
+    if (q.c === "measure") return `I’m ${y ? "closer to" : "further from"} ${Rules.an(it.w)} than you.`;
+    if (q.c === "thermo") return y ? "You got hotter." : "You got colder.";
+    if (q.c === "radar") return y ? `Hit. I’m within ${r} of you.` : `Miss. I’m not within ${r} of you.`;
     return R.a === "none" ? `I’m not within ${r} of you.` : `I’m closest to ${q.k === "metro" ? "the " + R.at.n + " line" : R.at.n}.`;
   }
-  return { answer, word, say, far };
+  return { answer, word, tell, say, far };
 })();
