@@ -37,7 +37,7 @@ const Hide = (() => {
   function tell(q, R, it, S) {
     const y = R.a === "yes"; if (R.a === "null" || q.c === "tent") return word(q, R);
     if (q.c === "measure") return `You’re ${y ? "closer" : "further"} than them`;
-    if (q.c === "radar") return `It was a ${y ? "hit" : "miss"}`;
+    if (q.c === "radar") return `${y ? "Hit, you’re" : "Miss, you’re not"} within ${Rules.miles(q.r).replace(" ", "\u00a0")} of them`;      // the number and its unit stay on one line
     if (q.c === "thermo") return `They got ${y ? "hotter" : "colder"}`;
     if (q.k === "line") return y ? `Yes, the ${Rules.lineName(q.line)} stops at your station` : `No, the ${Rules.lineName(q.line)} doesn’t stop at your station`;
     if (q.k === "name") return y ? "Yes, the names are the same length" : "No, the names aren’t the same length";
