@@ -4,12 +4,12 @@
 const Rules = (() => {
   const MI = Geo.MILE;
   const CATS = [
-    { id: "match", n: "Matching", ask: "Is your nearest ___ the same as my nearest ___?", cost: "Hider draws 3, keeps 1", yes: "Yes, the same", no: "No, different" },
-    { id: "measure", n: "Measuring", ask: "Compared to me, are you closer to or further from ___?", cost: "Hider draws 3, keeps 1", yes: "Closer", no: "Further" },
-    { id: "thermo", n: "Thermometer", ask: "I’ve just traveled (at least) ___. Am I hotter or colder?", cost: "Hider draws 2, keeps 1", yes: "Hotter", no: "Colder" },
-    { id: "radar", n: "Radar", ask: "Are you within ___ of me?", cost: "Hider draws 2, keeps 1", yes: "Yes", no: "No" },
-    { id: "tent", n: "Tentacles", ask: "Of all the ___ within ___ of me, which are you closest to?", cost: "Hider draws 4, keeps 2" },
-    { id: "photo", n: "Photos", ask: "Send a photo of ___.", cost: "Hider draws 1" }
+    { id: "match", n: "Matching", draws: 3, ask: "Is your nearest ___ the same as my nearest ___?", cost: "Hider draws 3, keeps 1", yes: "Yes, the same", no: "No, different" },
+    { id: "measure", n: "Measuring", draws: 3, ask: "Compared to me, are you closer to or further from ___?", cost: "Hider draws 3, keeps 1", yes: "Closer", no: "Further" },
+    { id: "thermo", n: "Thermometer", draws: 2, ask: "I’ve just traveled (at least) ___. Am I hotter or colder?", cost: "Hider draws 2, keeps 1", yes: "Hotter", no: "Colder" },
+    { id: "radar", n: "Radar", draws: 2, ask: "Are you within ___ of me?", cost: "Hider draws 2, keeps 1", yes: "Yes", no: "No" },
+    { id: "tent", n: "Tentacles", draws: 4, ask: "Of all the ___ within ___ of me, which are you closest to?", cost: "Hider draws 4, keeps 2" },
+    { id: "photo", n: "Photos", draws: 1, ask: "Send a photo of ___.", cost: "Hider draws 1" }
   ];
   const POI = {
     airport: ["Commercial airport", "commercial airport"], mountain: ["Mountain", "mountain"], park: ["Park", "park"], amusement: ["Amusement park", "amusement park"], zoo: ["Zoo", "zoo"], aquarium: ["Aquarium", "aquarium"],
@@ -135,14 +135,17 @@ const Rules = (() => {
      more: the other answers about lines, so that two of them together never leave a strip standing that belongs to no possible station. */
   const onLine = (s, l) => l === "S" ? s.lines.some(x => /^S( |$)/.test(x)) : s.lines.includes(l);      // a plain S is from an older save, before the three shuttles were told apart
   const lineName = l => /^S ./.test(l) ? l.slice(2) + " shuttle" : l;
+  /* Practice adds one more kind: a guess that was wrong (c "not"). It rules out that station, and any other entrance to the same place. */
+  const SAME = 150, stands = (s, o) => { if (o.c !== "not") return onLine(s, o.line) === (o.a === "yes"); const [x, y] = Geo.fwd(o.p[0], o.p[1]); return Math.hypot(s.x - x, s.y - y) >= SAME; };
   function byLine(q, W, S, more = []) {
-    const all = [...more, q], fits = s => all.every(o => onLine(s, o.line) === (o.a === "yes")), ok = W.stations.filter(fits), z = Geo.circles(ok, zone(S)), only = new Set(ok.map(s => s.key));
+    const all = [...more, q], fits = s => all.every(o => stands(s, o)), ok = W.stations.filter(fits), z = Geo.circles(ok, zone(S)), only = new Set(ok.map(s => s.key));
     return all.some(o => o.a === "yes") ? { z, keep: "in", only } : { z: Geo.minus(Geo.circles(W.stations.filter(s => !fits(s)), zone(S)), z), keep: "out", only };
   }
 
   function compile(q, W, S, more) {
     if (q.a === "null" || q.a === "veto" || q.c === "photo") return { z: [], keep: "all" };
-    if (q.c === "draw") return { z: q.k === "circle" ? Geo.circle(...Geo.fwd(q.p[0], q.p[1]), q.r * MI, 240) : Geo.tidy([Geo.ring(q.ring)]), keep: q.a === "yes" ? "in" : "out" };
+    if (q.c === "not") return byLine(q, W, S, more);
+    if (q.c === "draw" || q.c === "look") return { z: q.k === "circle" ? Geo.circle(...Geo.fwd(q.p[0], q.p[1]), q.r * MI, 240) : Geo.tidy([Geo.ring(q.ring)]), keep: q.a === "yes" ? "in" : "out" };
     if (q.c === "end") return { z: Geo.circle(...Geo.fwd(q.p[0], q.p[1]), zone(S), 240), keep: "in", only: new Set([q.key]) };
     const it = item(q.c, q.k, q.r); if (!it) return { z: [], keep: "all" };
     const L = look(q, W, S), io = q.a === "yes" ? "in" : "out"; let z = null;
@@ -181,6 +184,8 @@ const Rules = (() => {
   function describe(q, W, S) {
     if (q.c === "draw") return q.k === "circle" ? { t: q.a === "yes" ? "Only inside it" : "Ruled out", a: span(q.r) + " circle" } : { t: q.a === "yes" ? "Only inside a drawn area" : "Ruled out", a: "Drawn" };
     if (q.c === "end") return { t: "", a: q.n };
+    if (q.c === "not") return { t: "", a: "Not " + q.n };
+    if (q.c === "look") return q.a === "yes" ? { t: "", a: "Found them" } : q.n ? { t: "nobody there", a: "Went " + q.n } : { t: "", a: "Nobody there" };
     const it = item(q.c, q.k, q.r), nul = q.a === "null" || q.a === "veto", L = nul ? {} : look(q, W, S), yes = q.a === "yes";
     let t = it ? it.n : q.k, a = q.a === "veto" ? "Vetoed" : nul ? "Null, none in play" : yes ? "Yes" : "No";
     if (nul) return { t, a };
@@ -195,5 +200,5 @@ const Rules = (() => {
     if (q.k === "alt") return { t, a: (yes ? "Below " : "Above ") + feet(L.alt) + " ft" };
     return { t, a: L.d === undefined ? a : q.k === "park" && !L.d ? (yes ? "In a park" : "Not in a park") : (yes ? "Closer than " : "Further than ") + dist(L.d) };
   }
-  return { CATS, ITEMS, PLURAL, ADM, item, text, count, look, compile, describe, onLine, lineName, miles, span, dist, feet, zone, an, cat: id => CATS.find(c => c.id === id) };
+  return { CATS, ITEMS, PLURAL, ADM, item, text, count, look, compile, describe, onLine, stands, SAME, lineName, miles, span, dist, feet, zone, an, cat: id => CATS.find(c => c.id === id) };
 })();

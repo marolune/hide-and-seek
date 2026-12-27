@@ -274,6 +274,14 @@ const NYC = (() => {
     W.nearestStreet = (x, y) => { buildStreets(); if (!stLines) return null; const L = once("stl", () => stLines.filter(l => l.c >= 0 && l.k !== 5)), h = Geo.nearestOnLines(L, x, y); return h.i < 0 ? null : { comp: L[h.i].c, n: stNames[L[h.i].n], kind: L[h.i].k, d: h.d, x: h.x, y: h.y }; };
     W.streetGround = c => once("sg" + c, () => { buildStreets(); return streetGround(c); });
     W.streetLines = c => { buildStreets(); return (stComp.get(c) || []).map(l => l.ll); };
+    /* a random place somebody could really stand: on a street or a path (no highways or ramps), in play, within r metres of a point. Every stretch is as likely as it is long. */
+    W.anySpot = (x, y, r) => {
+      buildStreets(); const l = [];
+      for (const s of stLines || []) if (s.k > 0 && s.k < 5 && s.b[0] < x + r && s.b[2] > x - r && s.b[1] < y + r && s.b[3] > y - r) for (const v of dense(s.p, 8)) if ((v[0] - x) ** 2 + (v[1] - y) ** 2 < r * r) l.push(v);
+      for (let i = 0; i < 60 && l.length; i++) { const v = l[Math.floor(Math.random() * l.length)]; if (Geo.inside(area, v[0], v[1])) return v; }
+      for (let i = 0; i < 400; i++) { const a = Math.random() * 2 * Math.PI, d = r * Math.sqrt(Math.random()), v = [x + d * Math.cos(a), y + d * Math.sin(a)]; if (Geo.inside(area, v[0], v[1])) return v; }      // streets that didn't load
+      return [x, y];
+    };
     W.altitude = (lon, lat) => dem().at(lon, lat);
     W.below = m => dem().below(m);
     W.hoodOf = (x, y) => { const h = split("hood", (p, u) => u.id, p => p.n).find(o => Geo.inside(o.z, x, y)); return h ? h.n : ""; };

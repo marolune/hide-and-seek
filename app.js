@@ -6,9 +6,9 @@
   const MI = Geo.MILE, KEY = "hide-seek-map.v1", clone = o => JSON.parse(JSON.stringify(o));
   /* The colors of the game's own question menu: navy, green, yellow, orange, purple, light blue. COL is for the map, deep enough to be seen on it.
      UI is for headers and buttons where that differs: yellow, orange and light blue only read as themselves when they are bright, so they carry dark words (ON). */
-  const COL = { match: "#24478a", measure: "#21793b", thermo: "#bd8300", radar: "#dd6414", tent: "#7c4aa3", photo: "#2f7fa3", draw: "#51666b", end: "#c2371b", spot: "#0b7d5e", them: "#c2371b", from: "#bd8300" };
+  const COL = { match: "#24478a", measure: "#21793b", thermo: "#bd8300", radar: "#dd6414", tent: "#7c4aa3", photo: "#2f7fa3", draw: "#51666b", end: "#c2371b", spot: "#0b7d5e", them: "#c2371b", from: "#bd8300", move: "#c2371b", look: "#c2371b", not: "#51666b" };
   const UI = { match: "light-dark(#253a5e,#33507f)", thermo: "#f5b833", from: "#f5b833", radar: "#f58040", photo: "#8cbfd6" }, ON = { thermo: "#0e333d", from: "#0e333d", radar: "#0e333d", photo: "#0e333d" }, PINS = { thermo: "#e6a417", radar: "#ea6f2b" };
-  const hue = k => `--c:${UI[k] || COL[k]};--on:${ON[k] || "#fff"}`, HAND = { draw: "By hand", end: "Endgame zone" };
+  const hue = k => `--c:${UI[k] || COL[k]};--on:${ON[k] || "#fff"}`, HAND = { draw: "By hand", end: "Endgame zone", not: "Station guess", look: "Spot guess" };
   const SYS = { Subway: "Subway", SIR: "Staten Island Railway", LIRR: "LIRR", "Metro-North": "Metro-North", PATH: "PATH", Ferry: "NYC Ferry and SI Ferry", AirTrain: "AirTrain JFK", Tram: "Roosevelt Island Tram" };
   const SIZE = { S: ["Small", "¼ mile hiding zones. No tentacles."], M: ["Medium", "¼ mile hiding zones."], L: ["Large", "½ mile hiding zones. Every question."] };
 
@@ -17,11 +17,15 @@
   let S = fresh(), G = null, V = { zones: false, names: true, pins: true, sat: false }, past = [];
   const repair = o => o && o.v === 1 && Array.isArray(o.qs) && Array.isArray(o.area) ? { ...fresh(), ...o, out: {} } : null;      // out: stations crossed off by hand, in older games. Nothing can bring them back now, so they all count again
   const readLocal = () => { try { return repair(JSON.parse(localStorage.getItem(KEY))); } catch { return null; } };
-  const writeLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
+  const store = (k, o) => { try { localStorage.setItem(k, JSON.stringify(o)); } catch { } }, writeLocal = () => { if (drill) { drill.S = S; store(DKEY, drill); } else store(KEY, S); };
+  /* Seeker practice: somebody is hidden at a random spot, and whoever holds the phone looks for them. drill is that round: a game of its own (drill.S), where the hider is, where you stand, and what you have spent.
+     While it runs, S is the practice game. The real one waits in real: still saved, still in step with the other phones, and never touched by the practice. Like the hider's side, a round stays on this phone. */
+  const DKEY = "hide-seek-map.practice.v1"; let drill = null, real = null, firm = false;
+  const mendDrill = o => o && o.v === 1 && Array.isArray(o.spot) && Array.isArray(o.at) && repair(o.S) ? { ...o, S: repair(o.S) } : null, readDrill = () => { try { return mendDrill(JSON.parse(localStorage.getItem(DKEY))); } catch { return null; } };
   /* The hider's side is private. It is kept in this browser only and never goes into the shared game. While H.on, the log in use is the hider's own: what they have told the seekers so far. */
   const HKEY = "hide-seek-map.hider.v1", blank = () => ({ v: 1, on: false, spot: null, stn: "", them: null, from: null, shore: 0, qs: [], out: {} });
   let H = blank(); const mend = o => { if (!o || o.v !== 1 || !Array.isArray(o.qs)) return null; const h = blank(); for (const k in h) if (o[k] !== undefined) h[k] = o[k]; h.out = {}; return h; }, book = () => H.on ? H : S;
-  const readHider = () => { try { return mend(JSON.parse(localStorage.getItem(HKEY))); } catch { return null; } }, saveH = () => { try { localStorage.setItem(HKEY, JSON.stringify(H)); } catch { } };
+  const readHider = () => { try { return mend(JSON.parse(localStorage.getItem(HKEY))); } catch { return null; } }, saveH = () => store(HKEY, drill ? { ...H, on: drill.hide } : H);
   /* the questions that count, in order. Two phones may each have locked an endgame zone: the later one stands. */
   const live = () => { const l = book().qs.filter(q => !q.del), e = l.filter(q => q.c === "end").pop(); return l.filter(q => q.c !== "end" || q === e); };
   const endgame = () => live().find(q => q.c === "end" && !q.off);
@@ -30,8 +34,8 @@
 
   /* every change goes through here: remember, change, stamp, work out, save, draw */
   function act(change, setup, soon) {      // soon: the map follows by itself, see setArea
-    const mine = H.on && !setup; if (!soon || !wait) past.push(JSON.stringify(mine ? { H } : { S })); if (past.length > 60) past.shift();
-    if (mine) { change(H); saveH(); } else { change(S); if (setup) S.su = Date.now(); writeLocal(); push(); }
+    const mine = H.on && !setup; if (!soon || !wait) past.push(JSON.stringify(mine ? { H } : { S })); if (past.length > 60) past.shift(); if (firm) past = [];      // firm: what was asked or guessed in practice can't be taken back
+    if (mine) { change(H); saveH(); } else { change(S); if (setup) S.su = Date.now(); writeLocal(); if (!drill) push(); }
     if (!soon) refresh();
   }
   function undo() {
@@ -39,7 +43,7 @@
     if (w.H) { H = w.H; saveH(); } if (!o) { refresh(); toast("Undone"); return; }
     if (o.round !== S.round) o.round = now;
     for (const q of S.qs) { const p = o.qs.find(x => x.id === q.id); if (!p) o.qs.push({ ...q, del: true, u: now }); else if (JSON.stringify(p) !== JSON.stringify(q)) p.u = now; }
-    o.su = now; S = o; writeLocal(); push(); refresh(); toast("Undone");
+    o.su = now; S = o; writeLocal(); if (!drill) push(); refresh(); toast("Undone");
   }
   /* two copies of the same game into one: newest round wins, then the newest version of each question */
   function merge(a, b) {
@@ -67,7 +71,8 @@
       const old = G.steps[steps.length]; let s;
       if (old && old.chain === chain) s = old;
       else {
-        const next = q.off || c.keep === "all" ? z : c.keep === "in" ? Geo.and(z, c.z) : Geo.minus(z, c.z), a = next === z ? m2 : Geo.area(next);
+        let next = q.off || c.keep === "all" ? z : c.keep === "in" ? Geo.and(z, c.z) : Geo.minus(z, c.z); if (q.saw) next = Geo.minus(next, sight(q.p2 || q.p, q.saw));
+        const a = next === z ? m2 : Geo.area(next);
         s = { chain, q, c, z: next, m2: a, was: m2 };
       }
       steps.push(s); z = s.z; m2 = s.m2; if (says(q)) more = [...more, q];
@@ -75,16 +80,17 @@
     G.steps = steps; G.z = z; G.left = m2;
     /* a station stays possible while some part of its zone still fits every answer */
     for (const s of G.W.stations) {
-      s.ok = true; for (const { q, c } of steps) if (!q.off && !fits(c, s)) { s.ok = false; break; }
+      s.ok = true; const theirs = drill && s.key === drill.stn;      // a shape drawn a few feet off must not cost the hider's own station
+      for (const { q, c } of steps) if (!q.off && !(theirs && q.c !== "draw") && !fits(c, s)) { s.ok = false; break; }
     }
     G.open = G.W.stations.filter(s => s.ok);
     G.lit = V.zones ? Geo.and(Geo.circles(G.open, G.zone), z) : z;
     G.litM2 = V.zones ? Geo.area(G.lit) : m2;
   }
   /* answers about transit lines count together: each one is worked out with the others (more) in mind */
-  const says = q => q.k === "line" && !q.off && (q.a === "yes" || q.a === "no"), others = id => live().filter(q => says(q) && q.id !== id);
+  const says = q => (q.k === "line" || q.c === "not") && !q.off && (q.a === "yes" || q.a === "no"), others = id => live().filter(q => says(q) && q.id !== id);
   function compiled(q, more = []) {
-    const k = q.id + "|" + (q.u || 0) + (q.k === "line" ? more.map(o => "|" + o.line + o.a).join("") : ""); let c = G.cache.get(k);
+    const k = q.id + "|" + (q.u || 0) + (q.k === "line" || q.c === "not" ? more.map(o => "|" + (o.line || o.key) + o.a).join("") : ""); let c = G.cache.get(k);
     if (!c || (c.none && q.k === "street")) { try { c = Rules.compile(q, G.W, S, more); } catch (e) { console.error(e); c = { z: [], keep: "all" }; } G.cache.set(k, c); }
     return c;
   }
@@ -196,7 +202,7 @@
       ]
     };
   }
-  let map = null, ready = false, pic = null;
+  let map = null, ready = false, pic = null, paved = null;
   const set = (id, d) => { const s = ready && map.getSource(id); if (s) s.setData(d); };
   function draw() {
     if (!ready) return;
@@ -277,7 +283,7 @@
     try { const v = localStorage.getItem(GPS); ME.auto = v !== "0"; ME.known = v === "1"; } catch { }
     document.addEventListener("visibilitychange", () => { if (!document.hidden && ME.watch !== null) { deaf(); listen(); } });      // phones let go of it in a pocket
   }
-  const mayMe = () => !H.on || !!(C && C.pin === "spot");
+  const mayMe = () => !drill && (!H.on || !!(C && C.pin === "spot"));
   const meBtn = () => ME && mayMe() ? `<button class="ic me" id="c-me" data-do="me" aria-label="Put the pin at my location">${icon("gps")}</button>` : "";
   function meLook() {
     if (!ME) return; const look = (e, on) => { if (e) { e.setAttribute("aria-pressed", on && !!ME.at); e.classList.toggle("busy", on && !ME.at); } }; look($("#c-me"), !!(C && C.me)); look($("#loc"), ME.cam);
@@ -288,7 +294,7 @@
   function listen() { if (ME.watch === null) ME.watch = navigator.geolocation.watchPosition(found, lost, ASK); }
   function deaf() { if (ME.watch !== null) navigator.geolocation.clearWatch(ME.watch); ME.watch = null; }
   /* once the phone has said yes, the dot is there from the moment the map opens */
-  function meStart() { if (!ME) return; if (!H.on && ME.auto && ME.known && !ME.off) listen(); else if (!(C && C.me) && !ME.cam) deaf(); meLook(); }
+  function meStart() { if (!ME) return; if (!drill && !H.on && ME.auto && ME.known && !ME.off) listen(); else if (!(C && C.me) && !ME.cam) deaf(); meLook(); }
   const fresh1 = () => ME.at && Date.now() - ME.at.t < 30000;
   function seekMe() { ME.told = false; listen(); if (!fresh1()) navigator.geolocation.getCurrentPosition(found, lost, ASK); }
   function followMe(near) { if (!ME || !C || !mayMe()) return; C.me = true; C.shown = !!near; seekMe(); if (fresh1()) toMe(); meLook(); }
@@ -326,18 +332,19 @@
     if (ME) ME.cam = false; C = { q, it, edit: edit && edit.id, step: c === "thermo" ? (edit ? 2 : 1) : 0, nopin: k === "line" };
     if (c === "radar" && !q.r) { q.r = 2; C.free = true; }
     if (k === "line" && !q.line) q.line = null;
+    if (drill) { q.p = C.at = [...drill.at]; if (c === "thermo") C.step = 2; else C.nopin = true; }      // in practice every question is asked from where you stand
     document.body.classList.add("placing"); if (C.edit) draw(); panel(); if (ready) place();
   }
   /* start from the pin being edited, or where the seekers last were, or the nearest station to the middle of the screen */
   function place() {
     if (!C) return; if (C.pin) { placePin(); return; } const { q } = C;
     if (C.nopin) { dots(); follow(); if (q.line) frame(); settle(0); return; }
-    let at = C.edit ? q.p2 || q.p : null;
+    let at = C.edit ? q.p2 || q.p : drill ? drill.at : null;
     if (!at && map.getZoom() < 12) {
       const l = live().filter(q => q.p).pop(), h = hole(), m = map.unproject([h.x, h.y]), [x, y] = Geo.fwd(m.lng, m.lat);
       at = l ? l.p2 || l.p : Geo.inside(G.area, x, y) ? [m.lng, m.lat] : (n => n < 0 ? null : [G.W.stations[n].lon, G.W.stations[n].lat])(Geo.nearest(G.W.stations, x, y).i);
     }
-    dots(); dropPin(at && [+at[0], +at[1]]); if (q.c === "radar") zoomRing(); settle(0); if (ME && ME.auto && !ME.off && !C.edit) followMe();
+    dots(); dropPin(at && [+at[0], +at[1]]); if (q.c === "radar" || drill) zoomRing(); settle(0); if (ME && ME.auto && !ME.off && !C.edit) followMe();
   }
   function endCompose() {
     C = null; run++; clearTimeout(timer); clearTimeout(tellT); document.body.classList.remove("placing", "stale"); liftPin(); meStart();
@@ -349,7 +356,7 @@
     const { q, it } = C, cat = q.c === "draw" ? { n: C.bound ? "Play area" : "Mark by hand" } : Rules.cat(q.c), dk = $("#dock"); let h = "";
     const head = (t, sub) => `<header class="ch" style="${hue(q.c)}"><div><b>${esc(t)}</b><p>${esc(sub)}</p></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header>`;
     const find = C.nopin ? "" : `<div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`;
-    const two = (y, n) => `<div class="ans"><button data-do="answer" data-v="yes" style="${hue(q.c)}"><b>${y}</b><small id="c-y">&nbsp;</small></button><button data-do="answer" data-v="no"><b>${n}</b><small id="c-n">&nbsp;</small></button></div>`;
+    C.fin = null; const two = (y, n) => drill ? odds(y, n) + askBtn(q) : `<div class="ans"><button data-do="answer" data-v="yes" style="${hue(q.c)}"><b>${y}</b><small id="c-y">&nbsp;</small></button><button data-do="answer" data-v="no"><b>${n}</b><small id="c-n">&nbsp;</small></button></div>`;
     const info = t => `<p id="c-info" class="info">${t || "&nbsp;"}</p>`;
     if (q.c === "draw") {
       const n = C.ring.length, round = q.k === "circle", wait = !round && n < 3 ? "disabled" : "", side = (v, t) => `<button data-do="answer" data-v="${v}" ${wait} style="${hue("draw")}"><b>${t}</b><small id="c-${v[0]}">&nbsp;</small></button>`;
@@ -360,33 +367,34 @@
       h += C.bound ? `<button class="cta" data-do="bound" ${wait}>Play inside this boundary</button>` : `<div class="ans">${side("no", "Rule out inside")}${side("yes", "Keep only inside")}</div>`;
     } else {
       h = head(cat.n + (it && q.c !== "radar" && q.c !== "thermo" ? ": " + it.n.toLowerCase().replace(/^(1st|2nd)/, "$1") : ""), Rules.text(q, it));
-      if (q.c === "radar") h += find + chips("radius", Rules.ITEMS.radar[0][1].map(i => [i.r || "x", i.n]), Rules.item("radar", "r", q.r)?.r ? q.r : "x") + (Rules.item("radar", "r", q.r)?.r && !C.free ? "" : `<label class="num">Distance <input id="c-r" type="number" inputmode="decimal" min="0.05" max="500" step="0.05" value="${q.r}"> miles</label>`) + two("Yes, within", "No, farther");
+      if (q.c === "radar") h += find + chips("radius", Rules.ITEMS.radar[0][1].map(i => [i.r || "x", i.n]), Rules.item("radar", "r", q.r)?.r ? q.r : "x") + (Rules.item("radar", "r", q.r)?.r && !C.free ? "" : `<label class="num">Distance <input id="c-r" type="number" inputmode="decimal" min="0.05" max="500" step="0.05" value="${q.r}"> miles</label>`) + (drill ? two("Hit", "Miss") : two("Yes, within", "No, farther"));
       else if (q.c === "thermo") {
         h += find + chips("travel", Rules.ITEMS.thermo[0][1].filter(i => i.z.includes(S.size)).map(i => [i.r, i.n]), q.r);
-        h += C.step === 1 ? info("Put the pin where you started.") + `<button class="cta" data-do="start">Start is here</button>` : info() + two("Hotter", "Colder").replace(/data-do/g, "disabled data-do") + `<button class="link" data-do="restart">Move the start</button>`;
-      } else if (q.c === "tent") h += find + info() + `<div id="c-list" class="plist"></div>`;
+        h += C.step === 1 ? info("Put the pin where you started.") + `<button class="cta" data-do="start">Start is here</button>` : info() + two("Hotter", "Colder").replace(/data-do/g, "disabled data-do") + (drill ? "" : `<button class="link" data-do="restart">Move the start</button>`);
+      } else if (q.c === "tent") h += find + info() + `<div id="c-list" class="plist"></div>` + (drill ? askBtn(q) : "");
       else {
         if (q.k === "line") { dk.innerHTML = h + linePanel(q); dk.className = "compose"; if (ready) { dots(); follow(); } return; }
         h += find;
         if (q.k === "coast") h += chips("coast", [["", "Rulebook coast"], ["1", "Any shoreline"]], q.shore ? "1" : "");
         h += info();
-        if (q.k === "alt") h += `<label class="num">Your altitude <input id="c-alt" type="number" inputmode="numeric" step="1" value=""> feet</label>`;
-        const cc = Rules.cat(q.c); h += `<div id="c-ans">${two(cc.yes, cc.no)}<button class="cta" data-do="answer" data-v="null">Log it as “null”</button></div>`;
-        if (it && it.poi) h += `<button class="link" data-do="places" data-v="${it.k}">${G.W.sites(it.k, q.c === "measure").length} ${Rules.PLURAL[it.k]} counted. Edit</button>`;
+        if (q.k === "alt" && !drill) h += `<label class="num">Your altitude <input id="c-alt" type="number" inputmode="numeric" step="1" value=""> feet</label>`;
+        const cc = Rules.cat(q.c); if (drill) h += two(cc.yes.replace(/,.*/, ""), cc.no.replace(/,.*/, "")); else h += `<div id="c-ans">${two(cc.yes, cc.no)}<button class="cta" data-do="answer" data-v="null">Log it as “null”</button></div>`;
+        if (it && it.poi && !drill) h += `<button class="link" data-do="places" data-v="${it.k}">${G.W.sites(it.k, q.c === "measure").length} ${Rules.PLURAL[it.k]} counted. Edit</button>`;
       }
     }
-    dk.innerHTML = h; dk.className = "compose"; C.said = null;
+    dk.innerHTML = h; dk.className = "compose" + (drill && C.nopin ? " still" : ""); C.said = null;
     meLook(); if (ready && (spot || C.nopin)) { dots(); seat(); follow(); }
   }
   /* Transit line: first which one, then what each answer does. The key uses the colors on the map. */
-  const picker = on => `<div class="bul">${G.W.lines.map(l => bullet(l, true, l === on)).join("")}</div>`;
-  function sides(q) { const more = others(q.id), at = a => G.W.stations.filter(s => [...more, { line: q.line, a }].every(o => Rules.onLine(s, o.line) === (o.a === "yes"))); return [at("yes"), at("no")]; }
+  const picker = (on, l = G.W.lines) => `<div class="bul">${l.map(l => bullet(l, true, l === on)).join("")}</div>`;
+  function sides(q) { const more = others(q.id), at = a => G.W.stations.filter(s => [...more, { line: q.line, a }].every(o => Rules.stands(s, o))); return [at("yes"), at("no")]; }
   const frame = () => fit(Geo.circles(sides(C.q)[0], G.zone));
   function linePanel(q) {
+    if (!q.line && drill) { const l = linesHere(); return l.length ? `<b>Which line are you riding?</b>` + picker(null, l) : `<p>You can ask this at any station. There’s none within ${Rules.miles(G.zone / MI)} of you.</p>`; }
     if (!q.line) return `<b>Which line are you riding?</b>` + picker();
-    const [on, off] = sides(q), all = G.W.stations.filter(s => Rules.onLine(s, q.line)).length, R = 2 * G.zone, both = on.some(a => off.some(b => Math.hypot(a.x - b.x, a.y - b.y) < R)), far = Rules.miles(G.zone / MI), btn = (v, t, d) => `<button data-do="answer" data-v="${v}" style="${hue("match")}"><b>${t}</b><small>${d}</small><small id="c-${v[0]}">&nbsp;</small></button>`;
-    if (!on.length) return `<div class="key"><p><span>No ${bullet(q.line)}stop fits the other answers</span></p></div><div class="ans">${btn("yes", "Yes, it does", "Can’t be")}${btn("no", "No, it doesn’t", "Changes nothing")}</div><button class="link" data-do="reline">Change the line</button>`;
-    return `<div class="key" style="--c:${COL.match}"><p><i${both ? "" : ` class="d"`}></i><span>${far} around every ${bullet(q.line)}stop${on.length < all ? " that still fits" : ""}</span></p>${both ? `<p><i class="d"></i><span>Where no other station is that close</span></p>` : ""}</div><div class="ans">${btn("yes", "Yes, it does", "Only the blue stays")}${btn("no", "No, it doesn’t", `The ${both ? "dark " : ""}blue goes`)}</div><button class="link" data-do="reline">Change the line</button>`;
+    const [on, off] = sides(q), all = G.W.stations.filter(s => Rules.onLine(s, q.line)).length, R = 2 * G.zone, both = on.some(a => off.some(b => Math.hypot(a.x - b.x, a.y - b.y) < R)), far = Rules.miles(G.zone / MI), btn = (v, t, d) => `<button data-do="answer" data-v="${v}" style="${hue("match")}"><b>${t}</b><small>${d}</small><small id="c-${v[0]}">&nbsp;</small></button>`, re = `<button class="link" data-do="reline">Change the line</button>`;
+    if (!on.length) return `<div class="key"><p><span>No ${bullet(q.line)}stop fits the other answers</span></p></div>` + (drill ? re : `<div class="ans">${btn("yes", "Yes, it does", "Can’t be")}${btn("no", "No, it doesn’t", "Changes nothing")}</div>` + re);
+    return `<div class="key" style="--c:${COL.match}"><p><i${both ? "" : ` class="d"`}></i><span>${far} around every ${bullet(q.line)}stop${on.length < all ? " that still fits" : ""}</span></p>${both ? `<p><i class="d"></i><span>Where no other station is that close</span></p>` : ""}</div>` + (drill ? odds("Yes", "No", "Only the blue stays", `The ${both ? "dark " : ""}blue goes`) + askBtn(q) + (linesHere().length > 1 ? re : "") : `<div class="ans">${btn("yes", "Yes, it does", "Only the blue stays")}${btn("no", "No, it doesn’t", `The ${both ? "dark " : ""}blue goes`)}</div>` + re);
   }
   const chips = (act, l, on) => `<div class="chips" role="group">${l.map(([v, n]) => `<button data-do="${act}" data-v="${v}" aria-pressed="${String(v) === String(on)}">${esc(n)}</button>`).join("")}</div>`;
   const dark = c => { const n = parseInt(c.slice(1), 16); return (n >> 16) * .3 + (n >> 8 & 255) * .59 + (n & 255) * .11 > 150; };
@@ -404,7 +412,7 @@
       if (EDGE.includes(q.k)) g = G.W.edge(q.k === "coast" && q.shore ? "shore" : q.k).map(l => F({ type: "LineString", coordinates: l.p.map(p => Geo.inv(p[0], p[1])) }, { c: col, w: 2.5, o: .75 }));
       if (q.k === "park") a = l.map((p, i) => ({ ...F({ type: "MultiPolygon", coordinates: p.g }, { c: col }), id: i }));
     } else if (q.c === "thermo" && C.step === 2) {
-      const [x, y] = Geo.fwd(q.p[0], q.p[1]), r = Geo.toGeo(Geo.circle(x, y, q.r * MI, 120)).coordinates; h = dot(q.p, "Start"); g = [F({ type: "MultiLineString", coordinates: r.flat() }, { c: col, w: 2, o: .4 })];
+      const [x, y] = Geo.fwd(q.p[0], q.p[1]), r = Geo.toGeo(Geo.circle(x, y, q.r * MI, 120)).coordinates; h = drill ? none : dot(q.p, "Start"); g = [F({ type: "MultiLineString", coordinates: r.flat() }, { c: col, w: 2, o: .4 })];
     }
     const own = new Set(q.k === "rail" || q.k === "name" || q.k === "line" ? G.W.stations : []); C.l = l; C.hit = -1; C.comp = -1; C.own = own;
     if (ready) for (const source of ["pp", "pa"]) map.removeFeatureState({ source });
@@ -426,6 +434,7 @@
   function ink() {
     const { q, look: L } = C, P = p => { const o = map.project(p); return o.x.toFixed(1) + " " + o.y.toFixed(1); }; let line = "", area = "";
     if (C.pin === "spot") { if (C.mine) { const m = C.mine.s; area = "M" + Geo.circle(m.x, m.y, G.zone, 120)[0].map(p => P(Geo.inv(p.X / Geo.SC, p.Y / Geo.SC))).join("L") + "Z"; line = "M" + P(C.at) + "L" + P([m.lon, m.lat]); } }
+    else if (drill && C.pin) { area = "M" + sight(C.at)[0].map(p => P(Geo.inv(p.X / Geo.SC, p.Y / Geo.SC))).join("L") + "Z"; if (C.pin === "move") line = "M" + P(drill.at) + "L" + P(C.at); }
     else if (C.pin) { const o = otherEnd(), e = $("#cross"), f = o && flags[C.pin === "from" ? "them" : "from"]; if (o) line = "M" + P(o) + "L" + P(C.at); if (f) C.pin === "from" ? apart(C.at, o, e, f.getElement()) : apart(o, C.at, f.getElement(), e); else e.classList.remove("lf"); }
     else if (q.c === "radar" || q.k === "circle") area = "M" + Geo.circle(L.x, L.y, q.r * MI, 120)[0].map(p => P(Geo.inv(p.X / Geo.SC, p.Y / Geo.SC))).join("L") + "Z";
     else if (q.c === "draw") { const r = [...C.ring, C.at]; if (r.length > 1) area = "M" + r.map(P).join("L") + (r.length > 2 ? "Z" : ""); }
@@ -441,10 +450,10 @@
     if (q.c === "thermo") {
       if (C.step === 2 && q.p2) {
         const [x, y] = Geo.fwd(q.p2[0], q.p2[1]), d = Math.hypot(x - L.x, y - L.y), far = d >= q.r * MI * .995;
-        info = far ? `You’ve gone ${Rules.dist(d)}, enough for ${Rules.miles(q.r)}.` : `Now put it where you are. ${Rules.dist(d)} so far, ${Rules.miles(q.r)} needed.`;
+        if (drill) info = !inPlay(q.p2) ? "That’s outside the play area." : far ? `That’s ${Rules.dist(d)}, enough for ${Rules.miles(q.r)}.` : `Drag the map to where you’ll go. ${Rules.dist(d)} so far, ${Rules.miles(q.r)} needed.`; else info = far ? `You’ve gone ${Rules.dist(d)}, enough for ${Rules.miles(q.r)}.` : `Now put it where you are. ${Rules.dist(d)} so far, ${Rules.miles(q.r)} needed.`;
         for (const b of document.querySelectorAll("#dock .ans button")) if (b.disabled === far) b.disabled = !far;
       }
-    } else if (q.c === "tent") info = q.k === "metro" ? (L.list.length ? "Which line is the hider closest to?" : "No metro lines within reach of this pin.") : L.list.length ? `${L.list.length} within ${Rules.miles(q.r)}. Tap the one they name.` : `No ${Rules.PLURAL[q.k]} within ${Rules.miles(q.r)} of this pin.`;
+    } else if (q.c === "tent") info = q.k === "metro" ? (L.list.length ? "Which line is the hider closest to?" : "No metro lines within reach of this pin.") : !L.list.length ? `No ${Rules.PLURAL[q.k]} within ${Rules.miles(q.r)} of ${drill ? "you" : "this pin"}.` : `${L.list.length} within ${Rules.miles(q.r)}` + (drill ? " of you" : ". Tap the one they name.");
     else if (q.c !== "radar") {
       if (it.poi || q.k === "rail" || q.k === "name") {
         if (L.none) info = `No ${it.poi ? Rules.PLURAL[q.k] : "stations"} in this play area, so the hider answers “null”.`;
@@ -456,7 +465,7 @@
       else if (q.k === "street") {
         info = L.none ? (L.wait ? "Loading street names…" : "No street near this pin.") : `Your nearest: ${L.at.n}`;
         if (!L.none && L.comp !== C.comp) { C.comp = L.comp; set("pg", F({ type: "MultiLineString", coordinates: G.W.streetLines(L.comp) }, { c: COL[q.c], w: 5, o: .7 })); }
-      } else if (q.k === "alt") { info = "Use your phone’s compass reading if it differs."; const e = $("#c-alt"); if (e && document.activeElement !== e && !C.typed) e.value = Rules.feet(L.alt); }
+      } else if (q.k === "alt") { info = drill ? `You’re ${Rules.feet(L.alt)} ft up.` : "Use your phone’s compass reading if it differs."; const e = $("#c-alt"); if (e && document.activeElement !== e && !C.typed) e.value = Rules.feet(L.alt); }
       else if (L.none) info = "None in this play area, so the hider answers “null”.";
       else {
         const edge = i => ({ state: "the nearest state line", county: "the nearest county line", city: "the city line", borough: "the nearest borough line", district: "the nearest community district line", hood: "the nearest neighborhood line" }[S.adm[i]]);
@@ -469,6 +478,7 @@
       set("ph", s ? F({ type: "Point", coordinates: [s.lon, s.lat] }, { n: C.own.has(s) ? "" : s.n, c: COL[q.c], ...(s.g && { a: 1 }) }) : none);
     }
     const e = $("#c-info"); if (e && info && C.said !== info) e.textContent = C.said = info;
+    const b = drill && $("#c-ask"); if (b) b.disabled = !askable();
   }
   /* Once the map has rested a moment: the outline, and what each answer would leave. Done in short steps, and dropped the moment a finger comes down. */
   let run = 0; const breath = () => new Promise(r => setTimeout(r, 0));
@@ -477,38 +487,39 @@
   async function work() {
     if (!C || !ready || C.bound || !resting()) return;     // the end of the movement calls again
     follow(); tell(); if (C.pin) { document.body.classList.remove("stale"); return; }
-    const me = C, n = ++run, at = C.n, { look: L = {} } = C, q = C.q.k === "draw" ? { ...C.q, ring: C.ring } : C.q, gone = () => C !== me || n !== run || me.n !== at || finger > 0, t0 = performance.now(), done = () => { me.cost = performance.now() - t0; document.body.classList.remove("stale"); };
+    const fixed = drill && C.nopin && [C.q.r, C.q.line, C.q.shore].join(); if (fixed && C.fin === fixed) return;      // nothing about it has changed, only the map was moved
+    const me = C, n = ++run, at = C.n, { look: L = {} } = C, q = C.q.k === "draw" ? { ...C.q, ring: C.ring } : C.q, gone = () => C !== me || n !== run || me.n !== at || finger > 0, t0 = performance.now(), done = () => { me.cost = performance.now() - t0; me.fin = fixed; document.body.classList.remove("stale"); };
     const show = z => set("pz", z && z.length ? F(Geo.toGeo(z), { c: COL[q.c] }) : none), pct = (m, b) => "keeps " + pc(b.m2 ? m / b.m2 * 100 : 0) + "%";
-    if (L.none || (q.c === "thermo" && (C.step === 1 || !q.p2)) || (q.k === "line" && !q.line) || (q.k === "draw" && q.ring.length < 3)) { show(null); return done(); }
+    if (L.none || (q.c === "thermo" && (C.step === 1 || !q.p2 || drill && Hide.far(q.p, q.p2) < 5)) || (q.k === "line" && !q.line) || (q.k === "draw" && q.ring.length < 3)) { show(null); return done(); }
     try {
       await breath(); if (gone()) return; const base = G0();
-      if (q.c === "tent") { tentList(base, show, m => pct(m, base)); return done(); }
+      if (q.c === "tent") { tentList(base, show, m => pct(m, base)); done(); if (fixed) stand(Geo.circle(L.x, L.y, q.r * MI)); return; }
       if (q.k === "line") {
         const more = others(q.id), left = c => Geo.area(c.keep === "in" ? Geo.and(base.z, c.z) : Geo.minus(base.z, c.z)), w = m => { const v = base.m2 ? m / base.m2 * 100 : 0; return "keeps " + pc(v > 99.995 ? 100 : v) + "%"; };
         const yes = Rules.compile({ ...q, a: "yes" }, G.W, S, more); await breath(); if (gone()) return; const no = Rules.compile({ ...q, a: "no" }, G.W, S, more); await breath(); if (gone()) return;
         const blue = Geo.and(yes.z, G.area), dark = no.keep === "in" ? Geo.minus(blue, no.z) : Geo.and(blue, no.z); await breath(); if (gone()) return;
         set("pz", FC([F(Geo.toGeo(blue), { c: COL.match, s: 1 }), ...(dark.length ? [F(Geo.toGeo(dark), { c: COL.match, o: .45 })] : [])])); await breath(); if (gone()) return;
-        const y = left(yes), x = left(no), a = $("#c-y"), b = $("#c-n"); if (a) { a.textContent = w(y); b.textContent = w(x); a.parentNode.classList.toggle("nil", y < 1); b.parentNode.classList.toggle("nil", x < 1); } return done();
+        const y = left(yes), x = left(no), a = $("#c-y"), b = $("#c-n"); if (a) { a.textContent = w(y); b.textContent = w(x); a.parentNode.classList.toggle("nil", y < 1); b.parentNode.classList.toggle("nil", x < 1); tilt(y, x); } return done();
       }
       const c = Rules.compile({ ...q, a: "yes" }, G.W, S); await breath(); if (gone()) return;
-      const y = Geo.area(Geo.and(base.z, c.z)); await breath(); if (gone()) return;
+      const kept = Geo.and(base.z, c.z), y = Geo.area(kept); await breath(); if (gone()) return;
       const x = Math.max(0, base.m2 - y);
       me.done = { k: JSON.stringify([q.p, q.p2, q.r, q.alt, q.shore]), c };
       if (q.c !== "radar" && q.c !== "draw") show(Geo.and(c.z, G.area));
-      const a = $("#c-y"), b = $("#c-n"); if (a) { a.textContent = pct(y, base); b.textContent = pct(x, base); }
-      document.querySelectorAll("#dock .ans button").forEach(e => e.classList.toggle("nil", (e.dataset.v === "no" ? x : y) < 1)); done();
+      const a = $("#c-y"), b = $("#c-n"); if (a) { a.textContent = pct(y, base); b.textContent = pct(x, base); tilt(y, x); }
+      document.querySelectorAll("#dock .ans button").forEach(e => e.classList.toggle("nil", (e.dataset.v === "no" ? x : y) < 1)); done(); if (fixed) stand(kept);
     } catch (e) { console.error(e); }
   }
   /* what is left before the question being edited */
   function G0() { if (!C || !C.edit) return { z: G.z, m2: G.left }; if (C.base) return C.base; let z = G.area, more = []; for (const q of live()) if (q.id !== C.edit && !q.off) { const c = compiled(q, more); z = c.keep === "in" ? Geo.and(z, c.z) : c.keep === "out" ? Geo.minus(z, c.z) : z; if (says(q)) more = [...more, q]; } return C.base = { z, m2: Geo.area(z) }; }
   function tentList(base, show, pct) {
-    const { q, look: L } = C, box = $("#c-list"); if (!box) return;
+    const { q, look: L } = C, box = $("#c-list"), row = drill ? "div data-v" : `button data-do="answer" data-v`; if (!box) return;
     const ring = Geo.circle(L.x, L.y, q.r * MI, 240), z = Geo.and(base.z, ring); show(Geo.and(ring, G.area));
     const sites = L.list.map(o => o.s), rows = L.list.slice(0, 60).map(({ s, d }, i) => {
       const own = q.k === "metro" ? G.W.metro().ground(s.g) : [Geo.cell(sites, i)], m = Geo.area(Geo.and(z, own));
-      return `<button data-do="answer" data-v="${esc(s.key || s.id)}" class="${m < 1 ? "nil" : ""}"><span>${q.k === "metro" ? s.routes.map(r => bullet(r)).join("") : esc(s.n)}</span><em>${Rules.dist(d)}</em><small>${pct(m)}</small></button>`;
+      return `<${row}="${esc(s.key || s.id)}" class="${m < 1 ? "nil" : ""}"><span>${q.k === "metro" ? s.routes.map(r => bullet(r)).join("") : esc(s.n)}</span><em>${Rules.dist(d)}</em><small>${pct(m)}</small></${row.slice(0, row.indexOf(" "))}>`;
     });
-    box.innerHTML = rows.join("") + `<button data-do="answer" data-v="none"><span><b>Not within ${Rules.miles(q.r)}</b></span><em></em><small>${pct(base.m2 - Geo.area(z))}</small></button>`;
+    const no = `<${row}="none"><span><b>Not within ${Rules.miles(q.r)}</b></span><em></em><small>${pct(base.m2 - Geo.area(z))}</small></${row.slice(0, row.indexOf(" "))}>`; box.innerHTML = drill ? no + rows.join("") : rows.join("") + no;
   }
   /* a tap on a button while the map still glides to a place found by search or tap: take that place */
   function land() { if (C.goal) { const g = C.goal; go(g[0], g[1], g[2], true); follow(); } }
@@ -519,7 +530,7 @@
     if (d && (a === "yes" || a === "no") && q.k !== "line" && q.k !== "draw" && d.k === JSON.stringify([q.p, q.p2, q.r, q.alt, q.shore])) G.cache.set(q.id + "|" + q.u, { ...d.c, keep: a === "yes" ? "in" : "out" });
     endCompose(); act(s => { const i = s.qs.findIndex(x => x.id === q.id); if (i < 0) s.qs.push(q); else s.qs[i] = q; });
     const cut = was ? (was - G.left) / was * 100 : 0;
-    toast(G.left < 1 ? "" : edit ? "Changed" : a === "null" ? "Logged as null" : cut < .05 ? "Logged. The map didn’t change." : `That cut ${pc(cut)}% of what was left`, true);
+    if (!firm) toast(G.left < 1 ? "" : edit ? "Changed" : a === "null" ? "Logged as null" : cut < .05 ? "Logged. The map didn’t change." : `That cut ${pc(cut)}% of what was left`, true);
     if (G.left > 1 && !(q.k === "line" && a === "no")) fit(G.lit);      // after a No the map stays on the line, to show what went
   }
 
@@ -529,9 +540,9 @@
   let card = null;
   function dock() {
     fade();
-    const hs = H.on && G.W.stations.find(s => s.key === H.stn); document.body.classList.toggle("hiding", H.on);
-    $("#area-n").textContent = H.on ? "Hiding" : areaName(); $("#area-s").textContent = hs ? hs.n : SIZE[S.size][0] + " game";
-    if (C) return; if (H.on) { const d = $("#dock"), on = document.activeElement; if (!(view && on && on.tagName === "INPUT" && d.contains(on))) hiderDock(d); return; } const d = $("#dock"), n = live().length, end = endgame(), all = end ? Geo.area(Geo.and(G.area, compiled(end).z)) : G.m2, v = all ? G.litM2 / all * 100 : 0; d.className = "";
+    const hs = H.on && G.W.stations.find(s => s.key === H.stn); document.body.classList.toggle("hiding", H.on); document.body.classList.toggle("drill", !!drill);
+    $("#area-n").textContent = drill ? tally() : H.on ? "Hiding" : areaName(); $("#area-s").textContent = drill ? "Seeker practice" : hs ? hs.n : SIZE[S.size][0] + " game";
+    if (C) return; if (drill) { drillDock($("#dock")); return; } if (H.on) { const d = $("#dock"), on = document.activeElement; if (!(view && on && on.tagName === "INPUT" && d.contains(on))) hiderDock(d); return; } const d = $("#dock"), n = live().length, end = endgame(), all = end ? Geo.area(Geo.and(G.area, compiled(end).z)) : G.m2, v = all ? G.litM2 / all * 100 : 0; d.className = "";
     if (card) {
       const s = G.W.stations.find(s => s.key === card);
       if (s) { d.innerHTML = `<header class="ch plain"><div><b>${esc(s.n)}</b><p>${s.lines.map(l => bullet(l)).join(" ")} ${s.ok ? "Still possible" : "Ruled out by the answers"}</p></div><button class="ic" data-do="uncard" aria-label="Close">${icon("x")}</button></header>${end && end.key === s.key ? `<button class="cta" data-do="unlock">Unlock the endgame</button>` : `<button class="cta" data-do="lock" data-v="${esc(s.key)}">Lock in for the endgame</button>`}`; return; }
@@ -544,7 +555,7 @@
 
   /* ---------- sheets ---------- */
   let sheetName = "", back = "", ruleTab = "match";
-  const kinds = () => Rules.CATS.filter(c => c.id !== "tent" || S.size !== "S");      // small games have no tentacles
+  const kinds = () => Rules.CATS.filter(c => (c.id !== "tent" || S.size !== "S") && (c.id !== "photo" || !drill));      // small games have no tentacles, and nobody in practice has a camera
   function openSheet(name, keep) {
     if (!keep) toast("");
     const s = $("#sheet"), body = $("#sheet-b"), y = keep ? body.scrollTop : 0, side = keep && $(".cat") ? $(".cat").scrollLeft : 0, on = document.activeElement, typed = {};
@@ -564,7 +575,7 @@
       const last = new Map(), kept = ["match", "measure", "photo"]; live().forEach((q, i) => last.set(q.c + q.k + (kept.includes(q.c) ? "" : q.r), [q, i + 1]));
       const nav = `<nav class="chips cat" aria-label="Question types">${kinds().map(c => `<button data-do="jump" data-v="${c.id}" aria-pressed="${c.id === ruleTab}" style="${hue(c.id)}">${icon(c.id)}${c.n}</button>`).join("")}</nav>`;
       return ["Ask a question", nav + kinds().map(c => {
-        const head = `<section class="qs" id="q-${c.id}" style="${hue(c.id)}"><header>${icon(c.id)}<div><h3>${c.n}</h3><p>${esc(c.ask)}</p><small>${c.cost}. ${c.id === "photo" ? S.size === "L" ? 20 : 10 : 5} minutes to answer.</small></div></header>`;
+        const head = `<section class="qs" id="q-${c.id}" style="${hue(c.id)}"><header>${icon(c.id)}<div><h3>${c.n}</h3><p>${esc(c.ask)}</p><small>${drill ? `Hider draws ${c.draws}.` : `${c.cost}. ${c.id === "photo" ? S.size === "L" ? 20 : 10 : 5} minutes to answer.`}</small></div></header>`;
         if (c.id === "photo") return head + `<ul class="snap">` + shotList().map(i => {
           const a = last.get("photo" + i.k);
           return `<li${a ? ` class="done"` : ""}><div><b>${esc(i.n)}</b><p>${esc(i.d)}</p>${a ? `<small><u>${a[1]}</u>Asked at ${clock(a[0].t)}</small>` : ""}</div><button class="mini" data-do="snap" data-v="${i.k}" aria-label="Ask for this photo: ${esc(i.n)}">${a ? "Again" : "Ask"}</button></li>`;
@@ -573,7 +584,7 @@
           l = l.filter(i => !i.z || i.z.includes(S.size)); if (!l.length) return "";
           return `<h4>${g}</h4><div class="grid${c.id === "radar" || c.id === "thermo" ? " three" : ""}">` + l.map(i => {
             const a = last.get(c.id + i.k + (c.id === "match" || c.id === "measure" ? "" : i.r)), n = c.id === "radar" || c.id === "thermo" ? null : Rules.count(c.id, i, G.W, S);
-            const sub = a ? (d => d.s || d.a)(Rules.describe(a[0], G.W, S)) : n === null ? "" : n === 0 ? "None in play" : i.k === "line" ? n + " lines" : i.k === "name" || i.k === "rail" ? n + " stations" : c.id === "measure" ? n + " counted" : n === 1 && c.id === "match" ? "Only 1 in play" : n + " in play";
+            const sub = a ? (d => d.s || d.a)(Rules.describe(a[0], G.W, S)) : n === null ? "" : n === 0 ? "None in play" : i.k === "line" ? (drill ? (linesHere().length || "None") + " here" : n + " lines") : i.k === "name" || i.k === "rail" ? n + " stations" : c.id === "measure" ? n + " counted" : n === 1 && c.id === "match" ? "Only 1 in play" : n + " in play";
             return `<button data-do="pick" data-v="${c.id}|${i.k}|${i.r ?? ""}" class="${a ? "done" : ""}"><b>${esc(i.n)}</b>${sub ? `<small>${a ? `<u>${a[1]}</u>` : ""}${esc(sub)}</small>` : ""}</button>`;
           }).join("") + "</div>";
         }).join("") + "</section>";
@@ -583,14 +594,16 @@
       const l = live(); const rows = G.steps.map(({ q, m2, was }, i) => {
         if (q.c === "photo") { const it = Rules.item("photo", q.k) || { n: "Photo", d: "" }; return `<li style="${hue("photo")}"><i>${i + 1}</i><div class="main"><b>${esc(it.n)}</b><span>Photo: ${esc(it.d)}</span><small>Asked at ${clock(q.t)}</small></div><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }
         const d = Rules.describe(q, G.W, S), cut = was ? (was - m2) / was * 100 : 0, c = HAND[q.c] || Rules.cat(q.c).n, tm = clock(q.t), at = q.p2 || q.p, n = at && G.W.stations.length ? (p => G.W.stations[Geo.nearest(G.W.stations, p[0], p[1]).i].n)(Geo.fwd(at[0], at[1])) : "";
-        return `<li class="${q.off ? "off" : ""}" style="${hue(q.c)}"><i>${i + 1}</i><button class="main" data-do="show" data-v="${q.id}"><b>${esc(d.a)}</b><span>${esc(c)}${d.t ? ": " + esc(d.t.toLowerCase()) : ""}</span><small>${tm}${n ? ", near " + esc(n) : ""}. ${q.off ? "Switched off" : q.a === "null" || q.a === "veto" ? "No effect" : cut < .05 ? "Cut nothing" : "Cut " + pc(cut) + "%"}</small></button><button class="ic" data-do="toggle" data-v="${q.id}" aria-label="${q.off ? "Switch on" : "Switch off"}" aria-pressed="${!q.off}">${icon(q.off ? "eyeoff" : "eye")}</button>${q.k === "draw" || q.c === "end" ? "" : `<button class="ic" data-do="edit" data-v="${q.id}" aria-label="Edit">${icon("pen")}</button>`}<button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`;
+        const spent = drill && q.c !== "draw", c1 = !spent ? c : q.c === "look" && q.n ? "Trip" : q.c === "end" ? HAND.not : c;
+        return `<li class="${q.off ? "off" : ""}" style="${hue(q.c)}"><i>${i + 1}</i><button class="main" data-do="show" data-v="${q.id}"><b>${esc(d.a)}</b><span>${esc(c1)}${d.t ? ": " + esc(d.t.toLowerCase()) : ""}</span><small>${spent ? paid(q.mv, q.pay) : tm}${n && !(spent && q.n) ? ", near " + esc(n) : ""}. ${q.off ? "Switched off" : q.a === "null" || q.a === "veto" ? "No effect" : cut < .05 ? "Cut nothing" : "Cut " + pc(cut) + "%"}</small></button>` + (spent ? "</li>" : `<button class="ic" data-do="toggle" data-v="${q.id}" aria-label="${q.off ? "Switch on" : "Switch off"}" aria-pressed="${!q.off}">${icon(q.off ? "eyeoff" : "eye")}</button>${q.k === "draw" || q.c === "end" ? "" : `<button class="ic" data-do="edit" data-v="${q.id}" aria-label="Edit">${icon("pen")}</button>`}<button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`);
       });
       if (H.on) return ["Log", l.length ? `<ol class="log">${l.map((q, i) => { const p = q.c === "photo", d = p ? { a: (Rules.item("photo", q.k) || { n: "Photo" }).n, t: "Photo" } : Rules.describe(q, G.W, S); return `<li class="${q.off ? "off" : ""}" style="${hue(q.c)}"><i>${i + 1}</i>${p ? `<div class="main">` : `<button class="main" data-do="show" data-v="${q.id}">`}<b>${esc(d.a)}</b><span>${esc(d.t || Rules.cat(q.c).n)}</span></${p ? "div" : "button"}><button class="ic" data-do="drop" data-v="${q.id}" aria-label="Delete">${icon("bin")}</button></li>`; }).join("")}</ol><button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>Clear your spot and your answers?</p><div class="row"><button class="cta" data-do="again">Clear</button><button data-do="round0">Cancel</button></div></div>` : `<p class="note">Nothing yet</p>`];
-      return ["Question log", (l.length ? `<ol class="log">${rows.join("")}</ol>` : `<div class="empty"><b>Nothing asked yet (・_・ヾ</b><p>Every answer lands here. You can switch one off to see what it changed, fix it, or delete it.</p><button class="cta" data-do="ask">Ask a question</button></div>`)
-        + `<h4>By hand</h4><button class="wide" data-do="byhand">Rule out an area yourself</button><p class="note">Draw its corners, or a circle around a point. For photo clues, spots you’ve searched, or anything the questions don’t cover.</p>` + (l.length ? `<button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>This clears the questions. The play area stays.</p><div class="row"><button class="cta" data-do="round2">Clear and start</button><button data-do="round0">Keep playing</button></div></div>` : "")];
+      return ["Question log", (l.length ? `<ol class="log">${rows.join("")}</ol>` : `<div class="empty"><b>Nothing asked yet (・_・ヾ</b><p>Every answer lands here.${drill ? "" : " You can switch one off to see what it changed, fix it, or delete it."}</p><button class="cta" data-do="ask">Ask a question</button></div>`)
+        + (drill && drill.over ? "" : `<h4>By hand</h4><button class="wide" data-do="byhand">Rule out an area yourself</button><p class="note">Draw its corners, or a circle around a point. For photo clues, spots you’ve searched, or anything the questions don’t cover.</p>`) + (l.length && !drill ? `<button class="wide lite" data-do="round">Start a new round</button><div id="round-q" class="ask2" hidden><p>This clears the questions. The play area stays.</p><div class="row"><button class="cta" data-do="round2">Clear and start</button><button data-do="round0">Keep playing</button></div></div>` : "")];
     },
     stations() {
       const s = [...G.W.stations].sort((a, b) => a.n.localeCompare(b.n, "en", { numeric: true })), on = s.filter(x => x.ok);
+      if (drill) return [on.length + (on.length === 1 ? " possible station" : " possible stations"), `<p class="note">A guess takes you there, and counts as 1 move.</p><label class="fld">${icon("find")}<input id="stn-q" type="search" autocomplete="off" placeholder="Station or line" aria-label="Filter stations"></label><ul class="stn">${on.map(x => `<li data-n="${esc(NYC.norm(x.n + " " + x.lines.join(" ") + " " + x.sys))}"><button class="main" data-do="gostn" data-v="${esc(x.key)}"><b>${esc(x.n)}</b><span>${x.lines.map(l => bullet(l)).join(" ")}</span></button><button class="mini lock" data-do="try" data-v="${esc(x.key)}" aria-label="Guess ${esc(x.n)}">Guess</button></li>`).join("")}</ul>`];
       const end = endgame(); if (end) on.splice(0, on.length, ...s.filter(x => x.key === end.key));
       const hold = x => end && end.key === x.key ? `<button class="mini cta" data-do="unlock">Unlock</button>` : `<button class="mini lock" data-do="lock" data-v="${esc(x.key)}" aria-label="Lock in ${esc(x.n)} as the endgame zone">Lock in</button>`;
       const row = x => `<li data-n="${esc(NYC.norm(x.n + " " + x.lines.join(" ") + " " + x.sys))}"><button class="main" data-do="gostn" data-v="${esc(x.key)}"><b>${esc(x.n)}</b><span>${x.lines.map(l => bullet(l)).join(" ")}</span></button>${hold(x)}</li>`;
@@ -605,6 +618,7 @@
         <h4>Smallest park that counts</h4>${chips("park", [[0, "Any size"], [1, "1 acre"], [5, "5 acres"], [25, "25 acres"]], S.parkMin)}
         <h4>Administrative divisions</h4><div class="sels">${S.adm.map((v, i) => sel(i, v)).join("")}</div><p class="note">The rulebook has New York’s boroughs as the 4th division. Pick smaller ones if your group agrees.</p>
         <h4>Play as a team</h4><div class="team"><claude-share></claude-share><claude-people></claude-people></div><div class="row"><button data-do="copy">Copy game code</button><button class="lite" data-do="paste">Paste a code</button></div><div id="paste-q" class="ask2" hidden><textarea id="code" rows="3" placeholder="Paste the code here" aria-label="Game code"></textarea><button class="cta" data-do="load">Load this game</button></div><p id="sync" class="note">${esc(syncNote)}</p>
+        <h4>Seeker practice</h4><button class="wide lite" data-do="drill">Find a random hider</button><p class="note">Track down somebody hidden in this play area. Your real game stays as it is.</p>
         <h4>Appearance</h4><div class="opt mid">${[["", "System"], ["light", "Light"], ["dark", "Dark"]].map(([k, n]) => `<button data-do="look" data-v="${k}" aria-pressed="${look() === k}"><b>${n}</b></button>`).join("")}</div>
         <h4>Start over</h4><button class="wide lite" data-do="reset">Reset everything</button><div id="reset-q" class="ask2" hidden><p>This clears the questions and every game setting, for everyone sharing this game. Your hiding spot goes too. You’re back to a medium game in New York City.</p><div class="row"><button class="cta" data-do="reset2">Reset everything</button><button data-do="reset0">Keep playing</button></div></div>
         <h4>Where the map comes from</h4><p class="note">Streets, neighborhoods, parks and water: NYC Open Data. Stations and lines: MTA, December 2026. Consulates: the city’s 2014 register with newer addresses filled in, so a few may have moved. Other places: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Shores and borders past the city limits: US Census. Heights: Terrain Tiles (USGS). ${SAT ? "Satellite view: NYC Office of Technology and Innovation. " : ""}Rules go by your own map app, so check a place there if it decides the game.</p>`];
@@ -616,7 +630,7 @@
     find: () => ["Move the pin to", `<label class="fld">${icon("find")}<input id="c-find" type="search" autocomplete="off" autocorrect="off" enterkeyhint="search" placeholder="Station, place or corner" aria-label="Find a station, place or street corner"></label><div id="c-hits" class="hits in"></div><p class="note">Corners work too, like “Broadway & W 72 St”, and so do coordinates copied from your map app.</p>`],
     layers() {
       const t = (k, n, s) => `<li><label class="sw"><span><b>${n}</b><small>${s}</small></span><input type="checkbox" role="switch" data-ch="layer" data-v="${k}"${V[k] ? " checked" : ""}></label></li>`;
-      return ["What the map shows", `<ul class="sws">${SAT ? t("sat", "Satellite", "Photos from March 2024. Needs a signal.") : ""}${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
+      return ["What the map shows", `<ul class="sws">${SAT ? t("sat", "Satellite", "Photos from March 2024. Needs a signal.") : ""}${t("zones", "Hiding zones only", `Lights up only what’s left within ${Rules.miles(G.zone / MI)} of a possible station.`)}${t("names", "Neighborhood names", "")}${t("pins", "Question pins", "Numbered like the log.")}${ME && !H.on && !drill ? `<li><label class="sw"><span><b>My live location</b><small>Question pins start where you are. Only this phone sees it.</small></span><input type="checkbox" role="switch" data-ch="gps"${ME.auto ? " checked" : ""}></label></li>` : ""}</ul><button class="wide lite" data-do="fit">Zoom to what’s left</button>`];
     }
   };
   /* The play area: the whole city, or any of its boroughs. While the city is ticked its boroughs are ticked and locked with it. Untick it and they come loose, all still on, ready for one to be dropped.
@@ -655,7 +669,7 @@
   /* ---------- the hider's side: what is on the screen ----------
      view: the question being answered. nopin: this time the seekers gave no position. */
   let view = null, nopin = false, ansW = null, ansKey = "", weighing = 0, askedY = 0, copied = "";
-  const ANS = new Map(), PIN = { spot: ["Where are you hiding?", "Hide here"], them: ["Where are they?", "They’re here"], from: ["Where did they start?", "They started here"], end: ["Where did they end?", "They ended here"] };
+  const ANS = new Map(), PIN = { spot: ["Where are you hiding?", "Hide here"], them: ["Where are they?", "They’re here"], from: ["Where did they start?", "They started here"], end: ["Where did they end?", "They ended here"], move: ["Where to?", "Go here (1 move)"], look: ["Where are they hiding?", "Look here (1 move)"] };
   const pinIcon = k => `<svg class="pin" viewBox="0 0 40 54" aria-hidden="true"><path d="M20 52C20 52 3 32 3 19a17 17 0 0134 0c0 13-17 33-17 33z" fill="${k === "me" ? "#0e333d" : k === "from" ? "#fff" : "#d93c1d"}" stroke="${k === "from" ? COL.from : "#fff"}" stroke-width="${k === "from" ? 4 : 2.5}"/>${k === "me" ? `<circle cx="20" cy="14.500" r="4.200" fill="#3fd3a6"/><path d="M11.500 27.500c.6-5 3.800-7.300 8.500-7.300s7.900 2.300 8.500 7.300z" fill="#3fd3a6"/>` : k === "from" ? `<circle cx="20" cy="19" r="6.5" fill="${COL.from}"/>` : `<path d="M18.500 23.500a6 6 0 100-12 6 6 0 000 12zM23 22l5 5" fill="none" stroke="#fff" stroke-width="2.600" stroke-linecap="round"/>`}</svg>`;
   const stnNow = () => G.W.stations.find(s => s.key === H.stn) || null;
   const nearStn = p => { const [x, y] = Geo.fwd(p[0], p[1]), h = Geo.nearest(G.W.stations, x, y); return h.i < 0 ? null : G.W.stations[h.i]; };
@@ -695,6 +709,8 @@
     C = { ...o, q: { c: k, k }, pin: k, then, step: 0, want: H.stn }; document.body.classList.add("placing"); draw(); panel(); if (ready) placePin();
   }
   function placePin() {
+    if (drill) { dots(); const h = hole(), m = map.unproject([h.x, h.y]), at = [m.lng, m.lat];
+      if (C.pin === "look") dropPin(isLeft(at) ? at : midLeft(), 14.6); else dropPin(inPlay(at) ? undefined : (s => [s.lon, s.lat])(nearStn(at)), 0); settle(0); return; }
     const h = hole(), mid = map.unproject([h.x, h.y]), m = [mid.lng, mid.lat], other = otherEnd(); let at = C.at0 || { spot: H.spot, them: H.them, from: H.from }[C.pin], z = C.pin === "spot" ? 14.8 : 13.6;
     if (!at && other) at = [other[0] - .006, other[1]];      // an end that isn't set yet begins beside the other one, not on top of it
     if (!at && map.getZoom() < 12) { const s = nearStn(m); at = s ? [s.lon, s.lat] : m; }
@@ -713,10 +729,11 @@
   function pinPanel(dk) {
     const k = C.pin, [t, go] = PIN[C.th && k === "them" ? "end" : k]; dk.className = "compose hid"; C.chips = null;
     dk.innerHTML = `<header class="ch one" style="${hue(k)}"><div><b>${t}</b></div><button class="ic" data-do="cancel" aria-label="Cancel">${icon("x")}</button></header><div class="find"><button class="fld" data-do="finder">${icon("find")}Find a station, place or corner</button>${meBtn()}</div>`
-      + (k === "spot" ? `<div id="c-stn" class="chips one"></div>` : "") + `<div class="row">${C.first ? `<button data-do="skip">Skip</button>` : ""}<button class="cta" id="c-go" data-do="pinned">${go}</button></div>`; meLook();
+      + (k === "spot" ? `<div id="c-stn" class="chips one"></div>` : drill ? `<p id="c-by" class="by"></p>` : "") + `<div class="row">${C.first ? `<button data-do="skip">Skip</button>` : ""}<button class="cta" id="c-go" data-do="pinned">${go}</button></div>`; meLook();
   }
   /* the stations whose zone the pin is in. The button itself says when there is none. */
   function tellPin() {
+    if (drill) { tellStep(); return; }
     if (C.pin !== "spot") return; const m = C.mine, e = $("#c-stn"), g = $("#c-go"), t = m ? PIN.spot[1] : "Too far from a station", h = C.near.slice(0, 8).map(o => `<button data-do="mystn" data-v="${esc(o.s.key)}" aria-pressed="${o === m}">${esc(o.s.n)} ${o.s.lines.map(l => bullet(l)).join("")}</button>`).join("");
     if (e && C.chips !== h) e.innerHTML = C.chips = h; if (g && g.textContent !== t) { g.textContent = t; g.disabled = !m; }
   }
@@ -724,10 +741,11 @@
   const flags = {};
   function flag(k, at, tag = "") {
     if (!at) { if (flags[k]) { flags[k].remove(); delete flags[k]; } return; }
-    if (!flags[k]) { const e = document.createElement("div"); e.className = "flag"; e.innerHTML = pinIcon(k) + `<span class="tag"></span>`; flags[k] = new maplibregl.Marker({ element: e, anchor: "bottom" }).setLngLat(at).addTo(map); e.setAttribute("aria-label", { me: "You", them: "The seekers", from: "Where they started" }[k]); } else flags[k].setLngLat(at);
-    flags[k].getElement().lastChild.textContent = tag;
+    if (!flags[k]) { const e = document.createElement("div"); e.className = "flag"; e.innerHTML = pinIcon(k) + `<span class="tag"></span>`; flags[k] = new maplibregl.Marker({ element: e, anchor: "bottom" }).setLngLat(at).addTo(map); } else flags[k].setLngLat(at);
+    const e = flags[k].getElement(); e.lastChild.textContent = tag; e.setAttribute("aria-label", drill ? k === "me" ? "The hider" : "You" : { me: "You", them: "The seekers", from: "Where they started" }[k]);
   }
   function drawHider() {
+    if (drill) { const o = drill.over, s = o && hid(); set("hz", s ? F(Geo.toGeo(Geo.circle(s.x, s.y, G.zone, 180))) : none); flag("me", o && drill.spot); flag("them", !o && drill.at, "You"); flag("from"); return; }
     const on = H.on, pin = C && C.pin, stn = on && stnNow(), th = on && (view ? view.q.c === "thermo" : pin && C.th);
     set("hz", stn && H.spot && pin !== "spot" ? F(Geo.toGeo(Geo.circle(stn.x, stn.y, G.zone, 180))) : none);
     flag("me", on && pin !== "spot" && H.spot); flag("them", on && pin !== "them" && !(nopin && (view || pin)) && H.them, th ? "End" : ""); flag("from", th && pin !== "from" && H.from, "Start");
@@ -817,12 +835,12 @@
 
   /* ---------- buttons ---------- */
   const DO = {
-    ask: () => openSheet("ask"), log: () => openSheet("log"), stations: () => openSheet("stations"), setup: () => openSheet("setup"), layers: () => openSheet("layers"), close: closeSheet, undo: () => { toast(""); undo(); },
+    ask: () => openSheet("ask"), log: () => openSheet("log"), stations: () => openSheet("stations"), setup: () => openSheet(drill ? "drill" : "setup"), layers: () => openSheet("layers"), close: closeSheet, undo: () => { toast(""); undo(); },
     snap: k => { const now = Date.now(); act(s => { s.qs.push({ id: now.toString(36) + Math.random().toString(36).slice(2, 6), c: "photo", k, t: now, u: now, a: "sent" }); }); toast(Rules.item("photo", k).n + ": in the log", true); },
     pick: v => { const [c, k, r] = v.split("|"); compose(c, k, r === "" ? undefined : +r); }, cancel: () => { const back = C.back; endCompose(); draw(); dock(); if (back) back(); }, answer,
     jump: v => $("#q-" + v).scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" }),
-    radius: v => { if (v === "x") C.free = true; else { C.free = false; C.q.r = +v; } panel(); if (v !== "x") zoomRing(); settle(); if (v === "x") $("#c-r").focus(); },
-    travel: v => { C.q.r = +v; panel(); settle(0); }, coast: v => { if (view) { view.q.shore = v ? 1 : undefined; H.shore = view.q.shore; saveH(); dock(); showView(); return; } C.q.shore = v ? 1 : undefined; panel(); settle(0); }, line: v => { if (view) { view.q.line = v; dock(); return; } C.q.line = v; panel(); frame(); settle(0); }, reline: () => { if (view) { view.q.line = undefined; dock(); return; } C.q.line = null; set("pz", none); panel(); },
+    radius: v => { if (v === "x") C.free = true; else { C.free = C.seen = false; C.q.r = +v; } panel(); if (v !== "x") zoomRing(); settle(); if (v === "x") $("#c-r").focus(); },
+    travel: v => { C.q.r = +v; panel(); if (drill) zoomRing(C.q.p); settle(0); }, coast: v => { if (view) { view.q.shore = v ? 1 : undefined; H.shore = view.q.shore; saveH(); dock(); showView(); return; } C.q.shore = v ? 1 : undefined; panel(); settle(0); }, line: v => { if (view) { view.q.line = v; dock(); return; } C.q.line = v; panel(); frame(); settle(0); }, reline: () => { if (view) { view.q.line = undefined; dock(); return; } C.q.line = null; set("pz", none); panel(); },
     start: () => { land(); C.q.p = C.at; C.step = 2; panel(); settle(0); if (ME && (C.me || ME.auto && !ME.off)) followMe(true); }, restart: () => { byHand(); C.step = 1; const p = C.q.p; delete C.q.p2; panel(); go(p[0], p[1]); set("pz", none); },
     corner: () => { land(); C.ring.push(C.at); panel(); }, uncorner: () => { const p = C.ring.pop(); panel(); if (p) go(p[0], p[1]); },
     byhand: () => startDraw(false), bounds: () => startDraw(true),
@@ -833,7 +851,7 @@
     reset: () => { $("#reset-q").hidden = false; $("#reset-q").scrollIntoView({ block: "nearest" }); }, reset0: () => { $("#reset-q").hidden = true; },
     reset2: () => { V = { zones: false, names: true, pins: true, sat: V.sat }; for (const l of ["hoods", "boro"]) map.setLayoutProperty(l, "visibility", "visible"); card = null; const was = H; act(s => { Object.assign(s, fresh(), { round: Date.now() }); }, true); H = blank(); saveH(); past[past.length - 1] = JSON.stringify({ S: JSON.parse(past[past.length - 1]).S, H: was }); refresh(); closeSheet(); toast("Everything’s back to the start", true); fit(G.lit); },
     bound: () => { const r = C.ring; endCompose(); act(s => { s.ring = r; s.area = ["nyc"]; }, true); fit(G.lit); },
-    places: v => { back = "places"; openSheet("places:" + v); }, show: v => { const q = book().qs.find(q => q.id === v); closeSheet(); const c = q.k === "line" ? Rules.compile(q, G.W, S) : compiled(q); if (c.z.length && q.a !== "null") { set("pz", F(Geo.toGeo(Geo.and(c.z, G.area)), { c: COL[q.c] })); fit(Geo.and(c.z, G.area).length ? Geo.and(c.z, G.area) : c.z); setTimeout(() => { if (!C) set("pz", none); }, 4000); } },
+    places: v => { back = "places"; openSheet("places:" + v); }, show: v => { const q = book().qs.find(q => q.id === v); closeSheet(); const c = q.c === "not" ? { z: Geo.circle(...Geo.fwd(q.p[0], q.p[1]), G.zone) } : q.k === "line" ? Rules.compile(q, G.W, S) : compiled(q); if (c.z.length && q.a !== "null") { set("pz", F(Geo.toGeo(Geo.and(c.z, G.area)), { c: COL[q.c] })); fit(Geo.and(c.z, G.area).length ? Geo.and(c.z, G.area) : c.z); setTimeout(() => { if (!C) set("pz", none); }, 4000); } },
     toggle: v => act(s => { const q = s.qs.find(q => q.id === v); q.off = !q.off; q.u = Date.now(); }), drop: v => { act(s => { const q = s.qs.find(q => q.id === v); q.del = true; q.u = Date.now(); }); toast("Deleted", true); },
     edit: v => { const q = S.qs.find(q => q.id === v); if (q.c === "draw") startDraw(false, q); else compose(q.c, q.k, q.r, q); },
     round: () => { $("#round-q").hidden = false; $("#round-q").scrollIntoView({ block: "nearest" }); }, round0: () => $("#round-q").hidden = true, round2: () => { act(s => { s.round = Date.now(); s.qs = []; s.out = {}; }); closeSheet(); toast("New round. Good luck!", true); fit(G.lit); },
@@ -854,12 +872,115 @@
     asked: () => { nopin = false; askedY = 0; pick("them", openAsked, { first: 1 }); }, skip: () => { const then = C.then; nopin = true; endCompose(); draw(); dock(); then(); },
     themat: () => pick("them", again(view), { back: again(view), th: view ? view.q.c === "thermo" : ruleTab === "thermo" }), fromat: () => pick("from", again(view), { back: again(view), th: true }),
     pinned: () => {
-      if ($("#c-go").disabled) return; land(); const at = C.at, k = C.pin, then = C.then, m = C.mine; endCompose(); if (k === "them") nopin = false;
+      if ($("#c-go").disabled) return; land(); if (drill) { const k = C.pin, at = C.at; endCompose(); visit(at, k === "look"); return; } const at = C.at, k = C.pin, then = C.then, m = C.mine; endCompose(); if (k === "them") nopin = false;
       act(h => { if (k === "spot") { h.spot = at; h.stn = m.s.key; } else if (k === "from") h.from = at; else h.them = at; });
       if (then) then(); else home();
     },
     tab: v => { ruleTab = v; openSheet("asked"); }, see: v => { askedY = $("#sheet-b").scrollTop; see(v); }, toasked: () => { clearView(); draw(); dock(); openAsked(); }, type: v => { view[v] = true; dock(); const e = $("#v-" + v); if (e) { e.focus(); e.select(); } },
     copyans: () => copy(Hide.say(view.q, view.R, view.it)), answered: () => { if (!view || !view.R.a) return; const e = entry(); clearView(); nopin = false; act(h => { h.qs.push(e); if (e.c === "thermo") h.from = null; }); toast("Logged", true); if (G.left > 1) fit(G.lit); }
+  });
+  /* ---------- seeker practice ----------
+     The same map, questions and log as a real game, with the app in the hider's place. Every question is asked from where you stand, and standing somewhere else is a move. */
+  const any = l => l[Math.floor(Math.random() * l.length)], hid = () => G.W.stations.find(s => s.key === drill.stn);
+  const some = (n, w) => n + " " + w + (n === 1 ? "" : "s"), paid = (mv, pay) => [mv && some(mv, "move"), pay && some(pay, "card")].filter(Boolean).join(", "), tally = () => some(drill.moves, "move") + ", " + some(drill.cards, "card");
+  /* the cards a question gives the hider. The same one again costs double, then triple; every distance is a question of its own. */
+  const sameQ = (a, b) => a.c === b.c && a.k === b.k && (a.c !== "radar" && a.c !== "thermo" || Rules.item(a.c, a.k, a.r) === Rules.item(b.c, b.k, b.r)), before = q => S.qs.filter(o => sameQ(o, q)).length, price = q => Rules.cat(q.c).draws * (1 + before(q));
+  const askBtn = q => `<button class="cta" id="c-ask" data-do="askit">${q.c === "thermo" ? "Go there and ask" : before(q) ? "Ask again" : "Ask"} (${paid(q.c === "thermo" ? 1 : 0, price(q))})</button>`;
+  /* what each answer would leave: the more even, the better the question */
+  const odds = (y, n, yt, nt) => { const one = (t, sub, id) => `<p><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}<small id="${id}">&nbsp;</small></p>`; return `<div class="odds" style="${hue(C.q.c)}">${one(y, yt, "c-y")}${one(n, nt, "c-n")}<i aria-hidden="true"></i></div>`; };
+  const tilt = (y, n) => { const e = $(".odds"); if (e) e.style.setProperty("--y", (y + n ? y / (y + n) * 100 : 50).toFixed(1) + "%"); };
+  const inPlay = p => { const [x, y] = Geo.fwd(p[0], p[1]); return (G.probe = G.probe || Geo.probe(G.area)).inside(x, y); };
+  const askable = () => { const { q, look: L } = C; return !L ? false : q.c === "thermo" ? !!q.p2 && Hide.far(q.p, q.p2) >= q.r * MI * .995 && inPlay(q.p2) : q.c === "tent" ? L.list.length > 0 : !L.none; };
+  const linesHere = () => { const [x, y] = Geo.fwd(drill.at[0], drill.at[1]), on = new Set(G.W.stations.filter(s => Math.hypot(s.x - x, s.y - y) <= G.zone).flatMap(s => s.lines)); return G.W.lines.filter(l => on.has(l)); };
+  /* Wherever you go, you see some way around you: 300 ft, or 600 ft in a large game. If they're in sight, the round is over. If not, that ground is crossed out. */
+  const reachOf = () => G.zone / MI * 1200 * .3048, sight = (p, r = reachOf()) => Geo.circle(...Geo.fwd(p[0], p[1]), r, 90), sees = p => Hide.far(p, drill.spot) <= reachOf();
+  const isLeft = p => { const [x, y] = Geo.fwd(p[0], p[1]); return Geo.inside(G.z, x, y); }, midLeft = () => {      // the middle of the largest piece left, or the closest to it that is still open
+    const big = G.z.reduce((m, r) => !m || Geo.area([r]) > Geo.area([m]) ? r : m, null); if (!big) return drill.at;
+    const b = Geo.bounds([big]), n = 25, w = b[2] - b[0], h = b[3] - b[1]; let best = null, e = Infinity; for (let i = 0; i <= n; i++) for (let k = 0; k <= n; k++) { const u = i / n - .5, v = k / n - .5, d = Math.hypot(u * w, v * h); if (d < e && Geo.inside(G.z, b[0] + (u + .5) * w, b[1] + (v + .5) * h)) { e = d; best = [u, v]; } }
+    return best ? Geo.inv(b[0] + (best[0] + .5) * w, b[1] + (best[1] + .5) * h) : Geo.inv(big[0].X / Geo.SC, big[0].Y / Geo.SC);
+  };
+  const tight = () => !!endgame() || G.left < 6 * Math.PI * reachOf() ** 2;      // little enough left to go straight for the spot, whatever the station
+  /* The first look at a question: you, and the part a yes would keep. Where the panel leaves too little room for all of that, just you and what's around. */
+  function stand(z) {
+    if (C.seen) return; C.seen = true; const all = [...(z.length ? z : G.z), Geo.fromXY([Geo.fwd(drill.at[0], drill.at[1])])], b = Geo.bounds(all), h = hole();
+    if (Math.max((b[2] - b[0]) / (h.w - h.left - h.right), (b[3] - b[1]) / (h.h - h.top - h.bottom)) > 125) go(drill.at[0], drill.at[1], 9.3); else fit(all, 14.5);      // metres to a pixel
+  }
+
+  /* A new round: a random station, then a random street or path in its zone. You start at one of the busier stations, over a mile away. The play area and the settings are the real game's. */
+  async function begin() {
+    closeSheet(); toast(""); if (C) endCompose(); if (view) clearView(); if (paved && !G.streets) await paved;
+    const hide = drill ? drill.hide : H.on, game = fresh(); if (!drill) real = S; for (const k of ["area", "ring", "size", "sys", "adm", "parkMin", "places"]) game[k] = clone(real[k]);
+    H.on = false; S = game; compute(); const all = G.W.stations;
+    if (!all.length) { S = real; H.on = hide; drill = real = null; refresh(); toast("No stations in this play area"); return; }
+    const s = any(all), v = G.W.anySpot(s.x, s.y, G.zone * .96), p = Geo.inv(v[0], v[1]), most = all.map(t => t.lines.length).sort((a, b) => b - a)[Math.min(all.length, Math.max(5, Math.round(all.length * .12))) - 1];
+    const far = m => all.filter(t => Math.hypot(t.x - v[0], t.y - v[1]) > m), away = far(MI), a = any([away.filter(t => t.lines.length >= most), away, far(reachOf()), all].find(l => l.length));
+    drill = { v: 1, S, hide, spot: [+p[0].toFixed(6), +p[1].toFixed(6)], stn: s.key, at: [a.lon, a.lat], moves: 0, cards: 0, said: null, over: null };
+    if (ruleTab === "photo") ruleTab = "match"; if (ME) ME.cam = false; card = null; past = []; writeLocal(); refresh(); home(); meStart(); toast("Somebody’s hiding. Go find them!");
+  }
+  /* back to the real game, just as it was left, or as the others have moved it on since */
+  function leave() { S = real; H.on = drill.hide; drill = real = null; past = []; try { localStorage.removeItem(DKEY); } catch { } }
+
+  const step = f => { firm = true; try { f(); } finally { firm = false; } }, mark = (c, k, o) => { const now = Date.now(); return { id: now.toString(36) + Math.random().toString(36).slice(2, 6), c, k, ...o, mv: 1, t: now, u: now }; };
+  /* going somewhere: a trip, or a guess at the spot. The last ground left counts as found, even if a line was drawn a few feet off. */
+  function visit(at, spot) {
+    const last = spot && !S.qs.some(q => q.c === "draw" && !q.del && !q.off) && Geo.area(Geo.minus(G.z, sight(at))) < 600, yes = last || sees(at), q = mark("look", "circle", { r: reachOf() / MI, p: [...at], a: yes ? "yes" : "no" }); if (!spot) { const s = nearStn(at); q.n = (Hide.far(at, [s.lon, s.lat]) < 60 ? "to " : "near ") + s.n; }
+    drill.moves++; drill.at = q.p; card = null; drill.said = spot ? { id: q.id, t: "Nobody here" } : null; if (yes) finish(q); else step(() => act(g => { g.qs.push(q); }));
+  }
+  /* a station is right when it is theirs, or another entrance to the same place */
+  function guess(key) {
+    const s = G.W.stations.find(s => s.key === key), h = hid(); if (!s || endgame()) return; closeSheet(); card = null;
+    const yes = Math.hypot(s.x - h.x, s.y - h.y) < Rules.SAME, o = yes ? h : s, c = yes ? "end" : "not", q = mark(c, c, { key: o.key, n: o.n, p: [o.lon, o.lat], a: yes ? "yes" : "no", saw: reachOf() }); if (sees(q.p)) { visit(q.p); return; }
+    drill.moves++; drill.at = q.p; drill.said = { id: q.id, t: yes ? `Yes, it’s ${o.n}!` : `No, it’s not ${o.n}` }; step(() => act(g => { g.qs.push(q); })); fit(yes ? compiled(endgame()).z : G.lit, yes ? 16 : 15);
+  }
+  let ended = 0; const early = () => performance.now() - ended < 700;      // a double tap on "Look here" must not run on into "Play again"
+  function finish(q) { ended = performance.now() || 1; drill.over = { won: !!q }; drill.said = card = null; step(() => act(g => { if (q) g.qs.push(q); })); const s = hid(), e = $(".fin b"); if (e) e.classList.add("pop"); fit(Geo.circle(s.x, s.y, G.zone), 16); }
+
+  /* The grade: moves and cards added up, against par: what a careful seeker needs with this many stations in play. Par was worked out by letting the computer play a few thousand rounds, and it is the same for every game size. */
+  const GRADE = [["S", .75, "#f5b833", "#0e333d"], ["A", 1.08, "#21793b"], ["B", 1.5, "#2f66b3"], ["C", 2, "#f58040", "#0e333d"], ["D", 0, "#7c4aa3"], ["F", 0, "#51666b"]];
+  const limits = () => { const par = Math.max(9, 1 + 3.65 * Math.log2(G.W.stations.length)); return GRADE.slice(0, 4).map(g => Math.round(par * g[1])); };
+  const graded = () => { if (!drill.over.won) return 5; const n = drill.moves + drill.cards, i = limits().findIndex(m => n <= m); return i < 0 ? 4 : i; };
+  const badge = i => `--c:${GRADE[i][2]};--on:${GRADE[i][3] || "#fff"}`, scale = on => `<ol class="scale">${limits().concat(0).map((m, i) => `<li style="${badge(i)}"${i === on ? ` aria-current="true"` : ""}><b>${GRADE[i][0]}</b><small>${m ? "up to " + m : "more"}</small></li>`).join("")}</ol>`;
+
+  /* the hider's last words, or where you are */
+  function said() {
+    const o = drill.said, q = o && S.qs.find(q => q.id === o.id);
+    if (!q) { const s = nearStn(drill.at), d = Hide.far(drill.at, [s.lon, s.lat]); return `<header class="ch plain"><div><b>You’re ${d < 60 ? "at" : d <= G.zone ? "near" : Rules.dist(d) + " from"} ${esc(s.n)}</b><p>${d <= G.zone ? s.lines.map(l => bullet(l)).join(" ") : ""}</p></div></header>`; }
+    const t = G.steps.find(s => s.q.id === q.id), cut = t && t.was ? (t.was - t.m2) / t.was * 100 : 0, spent = [q.mv && "1 move", q.pay && "hider draws " + q.pay].filter(Boolean).join(", ");
+    return `<header class="ch" style="${hue(q.c === "end" ? "spot" : q.c)}"><div><b>${esc(o.t)}</b><p>${cap(spent)}. ${q.c === "end" ? "Now find the exact spot." : cut < .05 ? "The map didn’t change." : `That cut ${pc(cut)}%.`}</p></div></header>`;
+  }
+  function drillDock(d) {
+    const o = drill.over, n = live().length, end = endgame(), v = esc(card || ""); d.className = "hid";
+    if (o) {
+      const g = graded(), s = hid(), st = G.W.nearestStreet(...Geo.fwd(drill.spot[0], drill.spot[1]));
+      d.innerHTML = `<div class="fin"><b style="${badge(g)}">${GRADE[g][0]}</b><div><h2>${o.won ? "Found them!" : "They got away"}</h2><p>${st && st.n ? `On ${esc(st.n)}, near` : "Near"} ${esc(s.n)}</p><p><strong>${tally()}</strong></p></div></div>${o.won ? scale(g) : ""}<div class="row"><button class="cta" data-do="drill">Play again</button><button data-do="log">Log</button><button data-do="quit">Done</button></div>`; return;
+    }
+    if (card) {
+      const s = G.W.stations.find(s => s.key === card), here = s && Hide.far(drill.at, [s.lon, s.lat]) < 30, b = s ? (s.ok && !end ? `<button class="cta" data-do="try" data-v="${v}">Guess (1 move)</button>` : "") + (here ? "" : `<button data-do="ride" data-v="${v}">Go here (1 move)</button>`) : "";
+      if (s) { d.innerHTML = `<header class="ch plain"><div><b>${esc(s.n)}</b><p>${s.lines.map(l => bullet(l)).join(" ")} ${here ? "You’re here" : s.ok ? "Still possible" : "Ruled out"}</p></div><button class="ic" data-do="uncard" aria-label="Close">${icon("x")}</button></header>${b ? `<div class="row even">${b}</div>` : ""}`; return; }
+      card = null;
+    }
+    const all = end ? Geo.area(Geo.and(G.area, Geo.minus(compiled(end).z, sight(end.p, end.saw)))) : G.m2, left = all ? G.litM2 / all * 100 : 0, log = `<button data-do="move">Move</button><button data-do="log">Log${n ? `<em>${n}</em>` : ""}</button></div>`;
+    d.innerHTML = said() + (G.left < 1 && n ? `<div class="bad"><b>Nowhere left to hide</b><p>Something you marked by hand covers them. ${past.length ? "Undo it" : "Delete it in the log"} to go on.</p></div>` + (past.length ? `<button data-do="undo">Undo</button>` : "")
+      : `<div class="stat"><b>${left > 99.5 ? 100 : pc(left)}<i>%</i></b><p>${end ? "of their zone left" : n ? "of the map left" : "Everywhere is possible"}<br><span>${end ? esc(end.n) : `${sq(G.litM2)} sq mi, ${some(G.open.length, "station")}`}</span></p>${past.length ? `<button class="ic" data-do="undo" aria-label="Undo">${icon("undo")}</button>` : ""}</div><div class="bar" aria-hidden="true"><i style="width:${Math.max(left, .6)}%"></i></div>`)
+      + (tight() ? `<button class="cta" data-do="spotit">Guess the spot</button><div class="row lead"><button data-do="ask">Ask a question</button>` : `<button class="cta" data-do="ask">Ask a question</button><div class="row lead"><button data-do="stations">Guess the station</button>`) + log;
+  }
+  /* under the pin of a trip or a guess */
+  function tellStep() {
+    const at = C.at, k = C.pin, s = nearStn(at), d = Hide.far(at, [s.lon, s.lat]), end = k === "look" && endgame(), ok = end ? Hide.far(at, end.p) < G.zone + reachOf() : inPlay(at), e = $("#c-by"), g = $("#c-go"), t = ok ? PIN[k][1] : end ? "Outside their zone" : "Outside the play area";
+    const h = k === "look" ? `You can see ${Math.round(reachOf() / .3048)} ft around you` : d <= G.zone ? `<span>${esc(s.n)}</span>${s.lines.map(l => bullet(l)).join("")}` : `<span>${Rules.dist(d)} from ${esc(s.n)}</span>`;
+    if (e && C.chips !== h) e.innerHTML = C.chips = h; if (g && g.textContent !== t) { g.textContent = t; g.disabled = !ok; }
+  }
+  SHEETS.drill = () => ["Seeker practice", `<ul class="how"><li>Somebody is hiding on a street near a random station. Find the station, then the exact spot.</li><li>Each question is asked from where you are and gives the hider cards. The same one again costs double, then triple.</li><li>Each trip and each guess is 1 move. Wherever you go, you see ${Math.round(reachOf() / .3048)} ft around you.</li></ul>
+    <h4>Grades</h4>${scale()}<p class="note">Your moves and cards added together.</p>
+    <h4>This round</h4>${drill.over ? "" : `<button class="wide t0" data-do="giveup">Give up and show me</button>`}<button class="wide" data-do="drill">New hider</button><button class="wide lite" data-do="quit">Leave practice</button>`];
+  Object.assign(DO, {
+    drill: () => { if (!early()) begin(); }, quit: () => { if (early()) return; closeSheet(); toast(""); if (C) endCompose(); card = null; leave(); refresh(); home(); meStart(); }, giveup: () => { closeSheet(); if (C) endCompose(); finish(); },
+    move: () => pick("move"), spotit: () => pick("look"), try: guess, ride: v => { const s = G.W.stations.find(s => s.key === v); visit([s.lon, s.lat]); },
+    askit: () => {
+      land(); const { q, it } = C; if (!askable() || q.k === "line" && !q.line) return; const to = q.c === "thermo" && q.p2; if (to && sees(to)) { endCompose(); visit(to); return; }
+      const R = Hide.answer(q, drill.spot, G.W, S, { them: to || drill.at, from: drill.at, stn: hid() }); if (!R.a) return;
+      q.pay = price(q); drill.cards += q.pay; if (to) { q.mv = 1; q.saw = reachOf(); drill.moves++; drill.at = [...to]; } drill.said = { id: q.id, t: `“${Hide.say(q, R, it)}”` }; step(() => answer(R.a));
+    }
   });
   /* ruling out by hand: corners, or a circle around the pin. The last one used comes up first. */
   const REACH = [500 / 5280, .25, .5, 1, 3]; let shape = "draw";
@@ -917,17 +1038,17 @@
     const ref = db.doc("game/now"); let busy = false, want = false, seen = false, ro = false, fails = 0;
     push = async () => {
       if (ro) return; if (!seen || busy) { want = true; return; } busy = true; want = false;
-      try { await ref.set(clone(S)); fails = 0; note("Saved. Anyone who can edit this page sees the same map, live."); }
+      try { await ref.set(clone(drill ? real : S)); fails = 0; note("Saved. Anyone who can edit this page sees the same map, live."); }
       catch (e) { if (e && e.code === "invalid_argument") { ro = true; note("You can look at the shared map. Changes you make stay on this phone."); } else if (e && e.code !== "revoked" && ++fails < 6) { setTimeout(push, 4000 * fails + Math.random() * 2000); } else note("Saved in this browser."); }
       busy = false; if (want) push();
     };
     ref.onSnapshot(s => {
       const sure = !s.metadata.fromCache; if (s.metadata.hasPendingWrites) return;
       if (s.exists) {
-        const r = repair(clone(s.data())); if (!r) return; const m = merge(S, r), a = JSON.stringify(sorted(m)); if (sure) seen = true;
-        if (a !== JSON.stringify(sorted(S))) { S = m; writeLocal(); refresh(); }
+        const r = repair(clone(s.data())), mine = drill ? real : S; if (!r) return; const m = merge(mine, r), a = JSON.stringify(sorted(m)); if (sure) seen = true;
+        if (a !== JSON.stringify(sorted(mine))) { if (drill) store(KEY, real = m); else { S = m; writeLocal(); refresh(); } }
         if (sure) { if (a !== JSON.stringify(sorted(r))) push(); else note("Saved. Anyone who can edit this page sees the same map, live."); }
-      } else if (sure) { seen = true; if (S.su || S.qs.length) push(); }
+      } else if (sure) { seen = true; const o = drill ? real : S; if (o.su || o.qs.length) push(); }
     }, () => note("Saved in this browser."));
   }
   const sorted = o => Array.isArray(o) ? o.map(sorted) : o && typeof o === "object" ? Object.fromEntries(Object.keys(o).sort().filter(k => o[k] !== undefined).map(k => [k, sorted(o[k])])) : o;
@@ -941,10 +1062,11 @@
     say("Loading the map of New York City", .15);
     const fonts = Promise.race([Promise.all([document.fonts.load('500 24px "Map Medium"'), document.fonts.load('700 24px "Map Bold"')]).catch(() => { }), new Promise(r => setTimeout(r, 2500))]);
     await NYC.load(tick);
-    const hot = window.claude && window.claude.hot && window.claude.hot.data; S = repair(hot && hot.S) || readLocal() || fresh(); H = mend(hot && hot.H) || readHider() || blank();
-    try { window.claude && window.claude.hot && window.claude.hot.snapshot(() => ({ S, H })); } catch { }
+    const hot = window.claude && window.claude.hot && window.claude.hot.data; S = repair(hot && hot.S) || readLocal() || fresh(); H = mend(hot && hot.H) || readHider() || blank(); drill = mendDrill(hot && hot.drill) || readDrill();
+    try { window.claude && window.claude.hot && window.claude.hot.snapshot(() => drill ? { S: real, H: { ...H, on: drill.hide }, drill } : { S, H }); } catch { }
     if (!S.area.every(a => NYC.byId.has(a))) S.area = ["nyc"];
-    compute(); dock(); await fonts;
+    if (drill) { drill.hide = H.on; H.on = false; real = S; S = drill.S; if (!S.area.every(a => NYC.byId.has(a))) leave(); }      // a round that was still going
+    compute(); if (drill && !hid()) { leave(); compute(); } dock(); await fonts;
     map = new maplibregl.Map({ container: "map", style: style(pic = NYC.picture()), bounds: NYC.home, fitBoundsOptions: { padding: 10 }, minZoom: 8.2, maxZoom: 18.5, maxBounds: NYC.limit, dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: false, fadeDuration: calm ? 0 : 150, renderWorldCopies: false });
     map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "© OpenStreetMap contributors, NYC Open Data, MTA" }), "top-left");
@@ -952,18 +1074,19 @@
     map.on("load", () => {
       ready = true; draw(); skin(); if (!C) home(); meStart(); document.body.classList.add("ready"); if ("app" in document.documentElement.dataset && innerHeight > innerWidth && $("#edge").offsetHeight > 20) setTimeout(() => toast("Blurry at the top? Delete this icon and add it again from Safari."), 900); if (C && C.q.c === "draw") { dots(); dropPin(); settle(0); } else place();
       const at = document.querySelector(".maplibregl-ctrl-attrib"); if (at) at.classList.remove("maplibregl-compact-show"), at.removeAttribute("open");
-      NYC.loadStreets().then(() => { map.getSource("streets").setData(NYC.streetPicture()); G.streets = 1; if (H.on || S.qs.some(q => q.k === "street")) refresh(); if (C && C.q.k === "street") { follow(); settle(0); } }).catch(() => toast("Street names didn’t load. Everything else works."));
+      paved = NYC.loadStreets().then(() => { map.getSource("streets").setData(NYC.streetPicture()); G.streets = 1; if (H.on || S.qs.some(q => q.k === "street")) refresh(); if (C && C.q.k === "street") { follow(); settle(0); } }).catch(() => toast("Street names didn’t load. Everything else works."));
     });
     /* fingers on the map: while one is down nothing else may move it, and nothing heavy runs */
     const rest = () => { if (!C) { if (ME && ME.cam === "new" && ME.at && resting()) toMe(); return; } if (!map.isEasing()) C.goal = null; if (late && resting()) { late = false; seat(); } if (C.due && resting()) toMe(); settle(); };
     const box = $("#map"), touch = e => { const was = finger; finger = e.touches.length; if (was && !finger) rest(); };
     for (const t of ["touchstart", "touchend", "touchcancel"]) box.addEventListener(t, touch, { passive: true, capture: true });
     box.addEventListener("mousedown", () => { finger = 1; }, true); addEventListener("mouseup", () => { if (finger) { finger = 0; rest(); } }, true);
-    map.on("movestart", () => { if (C && !quiet) document.body.classList.add("stale"); quiet = false; }); map.on("move", follow); map.on("moveend", rest); map.on("dragstart", byHand);
+    map.on("movestart", () => { if (C && !quiet && !(drill && C.nopin)) document.body.classList.add("stale"); quiet = false; }); map.on("move", follow); map.on("moveend", rest); map.on("dragstart", byHand);
     map.on("click", e => {
-      if (C) { byHand(); if (!C.nopin) go(e.lngLat.lng, e.lngLat.lat); return; } if (view) return;
-      const box = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], pin = map.queryRenderedFeatures(box, { layers: ["pins"] })[0]; if (pin) { DO.show(pin.properties.id); return; }
-      const f = map.queryRenderedFeatures(box, { layers: ["stn", "stn-x"] }); if (f.length && map.getZoom() > 10.5) { f.sort((a, b) => { const d = q => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); }; return d(a) - d(b); }); card = f[0].properties.key; dock(); } else if (card) { card = null; dock(); }
+      if (C) { byHand(); if (!C.nopin) go(e.lngLat.lng, e.lngLat.lat); return; } if (view || drill && drill.over) return;
+      const box = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], pin = map.queryRenderedFeatures(box, { layers: ["pins"] })[0], f = map.queryRenderedFeatures(box, { layers: ["stn", "stn-x"] });
+      if (pin && !(drill && f.length && map.getZoom() > 12)) { DO.show(pin.properties.id); return; }      // in practice the pins stand right on the stations you've been to, and those can still be guessed
+      if (f.length && map.getZoom() > 10.5) { f.sort((a, b) => { const d = q => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); }; return d(a) - d(b); }); card = f[0].properties.key; dock(); } else if (card) { card = null; dock(); }
     });
     if (SAT) map.on("sourcedata", e => { if (!seen && e.sourceId === "sat" && e.tile && e.tile.state === "loaded") { seen = true; setTimeout(skin); } });
     map.on("error", e => { if (e && e.sourceId === "sat" && e.error && "status" in e.error) noSat(); else console.warn(e && e.error && e.error.message); });
